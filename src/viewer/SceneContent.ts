@@ -19,13 +19,15 @@ import { addBoxUVs, hairlineTextures } from './Finishes';
 import { buildFeatureVisual } from './FeatureVisuals';
 import { buildTextVisual } from './TextVisuals';
 import { buildAntennaVisual } from './AntennaVisuals';
+import { buildProductVisuals } from './ProductVisuals';
+import { BACK_DEFAULT } from '../engines/PhoneLook';
 import { antennaTotalLength, resolveAntennas } from '../engines/AntennaEngine';
 import { MODE_LABEL } from '../engines/TextEngine';
 import { FEATURE_LABEL, openingHalf } from '../engines/PanelFeatureEngine';
 
 export interface Entry {
   id: string;
-  kind: 'part' | 'board' | 'hole' | 'upper' | 'lower' | 'standoff' | 'boss' | 'cutout' | 'vent' | 'feature' | 'text' | 'antenna' | 'heatsink' | 'pad' | 'keepout' | 'screw';
+  kind: 'part' | 'board' | 'hole' | 'upper' | 'lower' | 'standoff' | 'boss' | 'cutout' | 'vent' | 'feature' | 'text' | 'antenna' | 'battery' | 'heatsink' | 'pad' | 'keepout' | 'screw';
   label: string;
   info: string;
   proxies: THREE.Mesh[];
@@ -74,7 +76,15 @@ export class SceneContent {
   layout: EnclosureLayout | null = null;
   private barrelObjs: THREE.Object3D[] = [];
   private antennaObjs: THREE.Object3D[] = [];
+  private productPcbObjs: THREE.Object3D[] = [];
+  /** phone antenna segments: meshes (gold when shown) and their ANT labels */
+  private antSegs: { mesh: THREE.Mesh; label: THREE.Object3D | null; id: string }[] = [];
+  private productType: string = 'box';
+  private backLook: { material: 'glass' | 'metal' | 'plastic'; color: string } = { material: 'glass', color: '' };
   goldMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.28, metalness: 0.95 });
+  /** phone: back cover (glass) and antenna segments of the mid-frame */
+  backMat = new THREE.MeshStandardMaterial({ color: 0x1d222b, roughness: 0.12, metalness: 0.25, side: THREE.DoubleSide });
+  antMat = new THREE.MeshStandardMaterial({ color: 0xd9a441, roughness: 0.35, metalness: 0.85, side: THREE.DoubleSide });
 
   constructor(private sm: SceneManager) {
     this.pcbGroup.add(this.partsGroup, this.mechPcb, this.hsGroup, this.koGroup, this.labelsGroup);
@@ -114,8 +124,9 @@ export class SceneContent {
   setBuild(b: BuildResult, state: MEProjectState, keepOuts: KeepOutVolume[]) {
     const A = b.assembly, L = b.layout;
     this.layout = L;
-    for (const g of [this.mechPcb, this.hsGroup, this.koGroup, this.upperGroup, this.lowerGroup]) for (const c of [...g.children]) disposeObject(c, new Set([this.upperMat, this.lowerMat, this.boardMat, this.hsMat]));
+    for (const g of [this.mechPcb, this.hsGroup, this.koGroup, this.upperGroup, this.lowerGroup]) for (const c of [...g.children]) disposeObject(c, new Set([this.upperMat, this.lowerMat, this.boardMat, this.hsMat, this.backMat, this.antMat]));
     for (const [id, e] of [...this.entries]) if (e.kind !== 'part') this.entries.delete(id);
+    this.antSegs = [];
 
     // boards
     b.boards.forEach((m, i) => {
@@ -181,6 +192,24 @@ export class SceneContent {
       if (ent) { ent.objects.push(grp); ent.info = `${p.def.name}・螺紋接頭 Ø${(2 * bl.r).toFixed(2)} 朝${FACE_ZH[bl.face]}${bl.autoFace ? '（自動判斷）' : ''}・伸出外殼 ${Math.abs(bl.to - bl.wall).toFixed(1)} mm（暫定值）`; }
     }
 
+    // product template visuals (glass, display, battery, NMT inserts, lenses, crystal, hinge, ear tip)
+    for (const ob of this.productPcbObjs) { ob.removeFromParent(); disposeObject(ob); }
+    this.productPcbObjs = [];
+    this.productType = state.product.type;
+    this.backLook = state.product.phone.back;
+    {
+      const pv = buildProductVisuals(state, A, L);
+      this.upperGroup.add(...pv.upper);
+      this.lowerGroup.add(...pv.lower);
+      for (const o of pv.pcb) { o.userData.noFit = true; this.pcbGroup.add(o); this.productPcbObjs.push(o); }
+      for (const f of pv.fpcs) this.register({ id: f.id, kind: 'battery', label: f.label, info: f.info, proxies: [], solids: f.meshes, objects: f.meshes });
+      if (pv.battery) {
+        this.pcbGroup.add(pv.battery);
+        this.productPcbObjs.push(pv.battery);
+        this.register({ id: 'battery', kind: 'battery', label: '電池', info: pv.batteryInfo, proxies: [], solids: [pv.battery], objects: [pv.battery] });
+      }
+    }
+
     // optional antennas screwed onto the threaded connectors (visual + DRC only)
     for (const ob of this.antennaObjs) { ob.removeFromParent(); disposeObject(ob); }
     this.antennaObjs = [];
@@ -194,12 +223,51 @@ export class SceneContent {
 
     // shells
     const o = L.outer;
+    const isPhone = !!b.phone;
     if (b.upper) {
       const m = meshFromManifold(b.upper, this.upperMat, true);
       this.upperGroup.add(m);
-      this.register({ id: 'upper', kind: 'upper', label: '上蓋', info: `上蓋・${L.length}×${L.width} mm・Z ${L.splitZ.toFixed(2)}…${o.maxZ.toFixed(2)}`, proxies: [], solids: [m], objects: [m] });
+      if (isPhone) this.register({ id: 'upper', kind: 'upper', label: '前蓋玻璃', info: `前蓋玻璃（含顯示模組示意）・${L.length.toFixed(1)}×${L.width.toFixed(1)} mm・厚 ${(o.maxZ - L.splitZ).toFixed(2)} mm`, proxies: [], solids: [m], objects: [m] });
+      else this.register({ id: 'upper', kind: 'upper', label: '上蓋', info: `上蓋・${L.length}×${L.width} mm・Z ${L.splitZ.toFixed(2)}…${o.maxZ.toFixed(2)}`, proxies: [], solids: [m], objects: [m] });
     }
-    if (b.lower) {
+    if (b.phone) {
+      const back = meshFromManifold(b.phone.back, this.backMat, true);
+      this.lowerGroup.add(back);
+      this.register({ id: 'lower', kind: 'lower', label: '背蓋', info: `背蓋（含相機凸台與螺絲柱）・厚 ${state.enclosure.lowerT} mm`, proxies: [], solids: [back], objects: [back] });
+      let k = 0, n = 0;
+      this.antSegs = [];
+      for (const seg of b.phone.segments) {
+        const m = meshFromManifold(seg.solid, seg.antenna ? this.antMat : this.lowerMat, true);
+        this.lowerGroup.add(m);
+        const id = `frame-${n++}`;
+        const fMHz = 75000 / Math.max(1, seg.length);
+        const names = seg.feeds.map((f) => A.parts.find((p) => p.placementId === f)?.def.name ?? f);
+        const label = seg.antenna ? `天線段 ANT${++k}` : `中框段 ${n}`;
+        const objs: THREE.Object3D[] = [m];
+        if (seg.antenna) {
+          const div = document.createElement('div');
+          div.className = 'ant-label';
+          div.textContent = `ANT${k} · ${seg.length.toFixed(0)} mm`;
+          const lbl = new CSS2DObject(div);
+          // anchor at the (first) feed, just outside the frame face it touches
+          const fp = A.parts.find((p) => p.placementId === seg.feeds[0]);
+          let px = seg.center[0], py = seg.center[1];
+          if (fp) {
+            const g: [number, number, number][] = [[fp.aabb.minX - o.minX, -1, 0], [o.maxX - fp.aabb.maxX, 1, 0], [fp.aabb.minY - o.minY, 0, -1], [o.maxY - fp.aabb.maxY, 0, 1]];
+            const [, nx, ny] = g.reduce((x, y) => (y[0] < x[0] ? y : x));
+            px = nx ? (nx > 0 ? o.maxX + 7 : o.minX - 7) : fp.cx;
+            py = ny ? (ny > 0 ? o.maxY + 4 : o.minY - 4) : fp.cy;
+          }
+          lbl.position.set(px, py, seg.center[2]);
+          this.lowerGroup.add(lbl);
+          objs.push(lbl);
+          this.antSegs.push({ mesh: m, label: lbl, id });
+        }
+        this.register({ id, kind: 'lower', label, info: seg.antenna
+          ? `${label}・中框金屬段，饋點：${names.join('、')}・沿中框長約 ${seg.length.toFixed(1)} mm・λ/4 粗估 ≈ ${fMHz.toFixed(0)} MHz（未含接地點、匹配與介質效應，僅供參考）`
+          : `${label}・中框（無饋點，接地／結構段）・沿中框長約 ${seg.length.toFixed(1)} mm`, proxies: [], solids: [m], objects: objs });
+      }
+    } else if (b.lower) {
       const m = meshFromManifold(b.lower, this.lowerMat, true);
       this.lowerGroup.add(m);
       this.register({ id: 'lower', kind: 'lower', label: '下蓋', info: `下蓋（含已合併的螺絲柱）・Z ${o.minZ.toFixed(2)}…${L.splitZ.toFixed(2)}`, proxies: [], solids: [m], objects: [m] });
@@ -315,6 +383,23 @@ export class SceneContent {
       m.color.set(color); m.metalness = metalness; m.roughness = tex ? Math.max(roughness, 0.45) : roughness; m.envMapIntensity = 1;
       m.map = tex?.map ?? null; m.roughnessMap = tex?.rough ?? null; m.needsUpdate = true;
     }
+    this.antMat.color.set(color).lerp(new THREE.Color(0xe0a030), 0.55); this.antMat.metalness = Math.max(0.6, metalness); this.antMat.roughness = 0.3; this.antMat.needsUpdate = true;
+    {
+      // phone back cover
+      const bk = this.backLook, m = this.backMat;
+      const def = BACK_DEFAULT[bk.material];
+      const c = /^#[0-9a-fA-F]{6}$/.test(bk.color) ? bk.color : bk.material === 'metal' ? color : def;
+      m.color.set(c);
+      if (bk.material === 'glass') { m.metalness = 0.25; m.roughness = 0.1; m.map = null; m.roughnessMap = null; }
+      else if (bk.material === 'metal') { m.metalness = metalness; m.roughness = tex ? Math.max(roughness, 0.45) : roughness; m.map = tex?.map ?? null; m.roughnessMap = tex?.rough ?? null; }
+      else { m.metalness = 0; m.roughness = 0.55; m.map = null; m.roughnessMap = null; }
+      m.needsUpdate = true;
+    }
+    if (this.productType === 'phone') {
+      // the upper part of a phone is the cover glass
+      const g = this.upperMat;
+      g.color.set(0x0c1016); g.metalness = 0.1; g.roughness = 0.04; g.map = null; g.roughnessMap = null; g.needsUpdate = true;
+    }
     this.sm.invalidate();
   }
 
@@ -337,9 +422,10 @@ export class SceneContent {
     const transparent = mode === 'transparent' || mode === 'thermal' || mode === 'collision';
     // a clear material (acrylic) stays see-through in Solid mode too
     const clear = mode === 'solid' && this.encTransparency > 0.01;
-    for (const m of [this.upperMat, this.lowerMat]) {
-      const see = transparent || clear;
-      m.transparent = see; m.opacity = transparent ? 0.22 : clear ? Math.max(0.12, 1 - this.encTransparency) : 1; m.depthWrite = !see; m.wireframe = mode === 'wireframe'; m.needsUpdate = true;
+    for (const m of [this.upperMat, this.lowerMat, this.backMat, this.antMat]) {
+      const glass = false;
+      const see = transparent || clear || glass;
+      m.transparent = see; m.opacity = transparent ? 0.22 : glass ? 0.45 : clear ? Math.max(0.12, 1 - this.encTransparency) : 1; m.depthWrite = !see; m.wireframe = mode === 'wireframe'; m.needsUpdate = true;
     }
     this.sm.root.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -383,6 +469,17 @@ export class SceneContent {
         const tint = ctx.selected === e.id || ctx.hover === e.id || ctx.flagged.has(e.id) || (mode === 'collision' && ctx.status.has(e.id));
         m.emissive.setHex(tint ? (ctx.flagged.has(e.id) || ctx.status.get(e.id) === 'FAIL' ? 0x661010 : ctx.status.get(e.id) === 'WARNING' && mode === 'collision' ? 0x553300 : ctx.selected === e.id ? 0x0d4a66 : 0x08303f) : 0x000000);
       }
+    }
+    {
+      const bat = this.entries.get('battery');
+      const see = mode === 'transparent' || mode === 'collision' || mode === 'thermal';
+      for (const s of bat?.solids ?? []) { const m = s.material as THREE.MeshStandardMaterial; m.transparent = see; m.opacity = see ? 0.3 : 1; m.depthWrite = !see; m.needsUpdate = true; }
+    }
+    // antenna-segment highlight on / off (appearance only)
+    const showAnt = v.showAntennaSegments !== false;
+    for (const a of this.antSegs) {
+      a.mesh.material = showAnt ? this.antMat : this.lowerMat;
+      if (a.label) a.label.visible = showAnt && !ctx.hidden.has(a.id);
     }
     this.setThermalLabels(mode === 'thermal' ? ctx.thermal : null, v.thermalMode);
     this.sm.invalidate();

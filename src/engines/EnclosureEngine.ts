@@ -1,6 +1,7 @@
-import type { EnclosureParams, Heatsink, NormalizedPcb, PartInstance, PcbAssemblyConfig, Rect2 } from '../models/types';
+import type { ProductState, EnclosureParams, Heatsink, NormalizedPcb, PartInstance, PcbAssemblyConfig, Rect2 } from '../models/types';
 import { unionRect } from '../adapters/CoordinateAdapter';
 import { placeHeatsink, type HeatsinkPlacement } from './HeatsinkEngine';
+import { productLayout, type ProductLayoutInfo } from './ProductEngine';
 
 export const DEFAULT_ENCLOSURE: EnclosureParams = {
   mode: 'auto',
@@ -36,6 +37,8 @@ export interface Box3 { minX: number; maxX: number; minY: number; maxY: number; 
 export interface AssemblyModel {
   boards: { cfg: PcbAssemblyConfig; pcb: NormalizedPcb; rect: Rect2; z0: number; z1: number }[];
   parts: PartInstance[];
+  /** through-board cut-outs (not parts) */
+  boardCutouts: PartInstance[];
   heatsinks: HeatsinkPlacement[];
   boardThickness: number;
   topEnvelope: number;     // above PCB top face
@@ -51,21 +54,61 @@ export function translatePart(p: PartInstance, dx: number, dy: number, dz: numbe
   return { ...p, cx: p.cx + dx, cy: p.cy + dy, z0: p.z0 + dz, z1: p.z1 + dz, aabb: { minX: p.aabb.minX + dx, maxX: p.aabb.maxX + dx, minY: p.aabb.minY + dy, maxY: p.aabb.maxY + dy } };
 }
 
+/**
+ * A PCB as placed in the assembly: rotated about Z by a multiple of 90° (cfg.rotation[2], CCW in the
+ * world top view) and moved so the rotated board's lower-left corner sits at cfg.position. Every
+ * coordinate in the result (parts, holes, cut-outs, zones) is world; the outline stays relative to
+ * the board's own lower-left corner, as before.
+ */
+export function placedPcb(pcb: NormalizedPcb, cfg: PcbAssemblyConfig): { pcb: NormalizedPcb; rect: Rect2 } {
+  const [dx, dy, dz] = cfg.position;
+  const rot = (((Math.round((cfg.rotation?.[2] ?? 0) / 90) * 90) % 360) + 360) % 360;
+  const W = pcb.board.width, H = pcb.board.height;
+  const rp = (x: number, y: number): [number, number] => (rot === 0 ? [x, y] : rot === 90 ? [-y, x] : rot === 180 ? [-x, -y] : [y, -x]);
+  const cs = [[0, 0], [W, 0], [0, H], [W, H]].map(([x, y]) => rp(x, y));
+  const mx = Math.min(...cs.map((c) => c[0])), my = Math.min(...cs.map((c) => c[1]));
+  const T = (x: number, y: number): [number, number] => { const [a, b] = rp(x, y); return [a - mx + dx, b - my + dy]; };
+  const L = (x: number, y: number): [number, number] => { const [a, b] = rp(x, y); return [a - mx, b - my]; };
+  const R = (r: Rect2): Rect2 => { const a = T(r.minX, r.minY), b = T(r.maxX, r.maxY); return { minX: Math.min(a[0], b[0]), maxX: Math.max(a[0], b[0]), minY: Math.min(a[1], b[1]), maxY: Math.max(a[1], b[1]) }; };
+  const P = (p: PartInstance): PartInstance => {
+    if (!rot && !dx && !dy && !dz) return p;
+    const [cx, cy] = T(p.cx, p.cy);
+    return { ...p, cx, cy, aabb: R(p.aabb), angleDeg: p.angleDeg + rot, z0: p.z0 + dz, z1: p.z1 + dz,
+      // STRATUM rotation is clockwise in the top view; a CCW board turn lowers it
+      src: rot ? { ...p.src, rotation: (((p.src.rotation - rot) % 360) + 360) % 360 } : p.src };
+  };
+  const ol = pcb.board.outline;
+  const outline = !ol || !rot ? ol : ol.kind === 'circle' ? (() => { const [cx, cy] = L(ol.cx, ol.cy); return { ...ol, cx, cy }; })() : ol.kind === 'polygon' ? { kind: 'polygon' as const, pts: ol.pts.map(([x, y]) => L(x, y)) } : ol;
+  const W2 = rot % 180 ? H : W, H2 = rot % 180 ? W : H;
+  return {
+    rect: { minX: dx, maxX: dx + W2, minY: dy, maxY: dy + H2 },
+    pcb: {
+      ...pcb,
+      board: { ...pcb.board, width: W2, height: H2, outline },
+      parts: pcb.parts.map(P),
+      boardCutouts: (pcb.boardCutouts ?? []).map(P),
+      holes: pcb.holes.map((h) => { const [cx, cy] = T(h.cx, h.cy); return { ...h, cx, cy }; }),
+      zones: pcb.zones.map((z) => ({ ...z, rect: R(z.rect) })),
+    },
+  };
+}
+
 export function buildAssemblyModel(entries: { cfg: PcbAssemblyConfig; pcb: NormalizedPcb }[], heatsinks: Heatsink[]): AssemblyModel {
   const boards: AssemblyModel['boards'] = [];
   const parts: PartInstance[] = [];
+  const boardCutouts: PartInstance[] = [];
   let rect: Rect2 | null = null;
   let boardRect: Rect2 | null = null;
   let t = 0;
-  for (const { cfg, pcb } of entries) {
-    const [dx, dy, dz] = cfg.position;
-    const r = { minX: dx, maxX: dx + pcb.board.width, minY: dy, maxY: dy + pcb.board.height };
+  for (const { cfg, pcb: raw } of entries) {
+    const { pcb, rect: r } = placedPcb(raw, cfg);
+    const dz = cfg.position[2];
     boards.push({ cfg, pcb, rect: r, z0: dz, z1: dz + pcb.board.thickness });
     t = Math.max(t, pcb.board.thickness);
     rect = unionRect(rect, r);
     boardRect = unionRect(boardRect, r);
-    for (const p of pcb.parts) {
-      const q = translatePart(p, dx, dy, dz);
+    boardCutouts.push(...(pcb.boardCutouts ?? []));
+    for (const q of pcb.parts) {
       parts.push(q);
       rect = unionRect(rect, q.aabb);
     }
@@ -93,7 +136,7 @@ export function buildAssemblyModel(entries: { cfg: PcbAssemblyConfig; pcb: Norma
   const R = rect ?? { minX: 0, maxX: 0, minY: 0, maxY: 0 };
   const B = boardRect ?? R;
   const exceeds = R.minX < B.minX - 1e-6 || R.maxX > B.maxX + 1e-6 || R.minY < B.minY - 1e-6 || R.maxY > B.maxY + 1e-6;
-  return { boards, parts, heatsinks: hsPlaced, boardThickness: t, topEnvelope: round(top), bottomEnvelope: round(bot), topEnvelopeSource: topSrc, bottomEnvelopeSource: botSrc, rect: R, rectExceedsBoard: exceeds };
+  return { boards, parts, boardCutouts, heatsinks: hsPlaced, boardThickness: t, topEnvelope: round(top), bottomEnvelope: round(bot), topEnvelopeSource: topSrc, bottomEnvelopeSource: botSrc, rect: R, rectExceedsBoard: exceeds };
 }
 
 export interface EnclosureLayout {
@@ -109,11 +152,18 @@ export interface EnclosureLayout {
   standoffHeight: number;
   lipActive: boolean;
   warnings: string[];
+  /** set when a product template (phone / watch / TWS) shapes the enclosure */
+  product?: ProductLayoutInfo;
 }
 
 const round = (v: number) => Math.round(v * 1e6) / 1e6;
 
-export function computeLayout(a: AssemblyModel, p: EnclosureParams): EnclosureLayout {
+export function computeLayout(a: AssemblyModel, p: EnclosureParams, product?: ProductState): EnclosureLayout {
+  const base = computeBoxLayout(a, p);
+  return productLayout(a, p, product, base) ?? base;
+}
+
+function computeBoxLayout(a: AssemblyModel, p: EnclosureParams): EnclosureLayout {
   const warnings: string[] = [];
   const t = a.boardThickness;
   const innerBottom = -(a.bottomEnvelope + p.clearBottom);

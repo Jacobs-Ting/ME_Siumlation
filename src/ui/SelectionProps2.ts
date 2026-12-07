@@ -1,5 +1,5 @@
 import type { App } from '../app/App';
-import type { CustomKeepOut, Cutout, CutoutShape, Face, Heatsink, ThermalPad, ThermalPadType, Vent, VentPattern } from '../models/types';
+import type { CustomKeepOut, PcbAssemblyConfig, Cutout, CutoutShape, Face, Heatsink, ThermalPad, ThermalPadType, Vent, VentPattern } from '../models/types';
 import { badge, button, checkField, h, kv, numField, selectField, textField } from './dom';
 import { fmt } from '../core/UnitManager';
 import { FACES } from '../engines/CutoutEngine';
@@ -15,6 +15,27 @@ export const FACE_OPTS = FACES.map((f) => [f, FACE_ZH[f]] as [Face, string]);
 const st = (s: string) => badge(s, s === 'PASS' ? 'pass' : s === 'FAIL' ? 'fail' : s === 'WARNING' ? 'warn' : 'nv');
 
 function faceAxes(f: Face) { return f === 'top' || f === 'bottom' ? ['X', 'Y'] : f === 'left' || f === 'right' ? ['Y', 'Z'] : ['X', 'Z']; }
+
+function subBoardControls(app: App, id: string): HTMLElement {
+  const B = (fn: (b: PcbAssemblyConfig) => void) => app.commit((x) => { const b = x.pcbAssemblies.find((q) => q.id === id); if (b) fn(b); });
+  const cfg = app.state.pcbAssemblies.find((q) => q.id === id)!;
+  const placed = app.assembly?.boards.find((b) => b.cfg.id === id);
+  const eff = placed?.cfg ?? cfg;
+  const phone = app.state.product.type === 'phone';
+  return h('div', { class: 'mating' },
+    h('div', { class: 'mating-title' }, '小板擺放'),
+    phone ? checkField('自動擺放（機身底端、USB 朝底框）', !!cfg.autoPlace, (v) => B((b) => { if (!v) { b.position = [...eff.position] as typeof b.position; b.rotation = [...eff.rotation] as typeof b.rotation; } b.autoPlace = v; })) : null,
+    numField('位置 X（板子左下角）', +eff.position[0].toFixed(2), (v) => B((b) => { b.position[0] = v; }), { unit: 'mm', step: 0.5, disabled: phone && !!cfg.autoPlace, key: `sb-x-${id}` }),
+    numField('位置 Y（板子左下角）', +eff.position[1].toFixed(2), (v) => B((b) => { b.position[1] = v; }), { unit: 'mm', step: 0.5, disabled: phone && !!cfg.autoPlace, key: `sb-y-${id}` }),
+    numField('高度 Z（板底）', +eff.position[2].toFixed(2), (v) => B((b) => { b.position[2] = v; }), { unit: 'mm', step: 0.1, disabled: phone && !!cfg.autoPlace, key: `sb-z-${id}` }),
+    selectField('旋轉（俯視逆時針）', String(((Math.round((eff.rotation[2] ?? 0) / 90) * 90) % 360 + 360) % 360), [['0', '0°'], ['90', '90°'], ['180', '180°'], ['270', '270°']], (v) => B((b) => { b.rotation = [0, 0, Number(v)]; }), { disabled: phone && !!cfg.autoPlace, key: `sb-r-${id}` }),
+    h('div', { class: 'btn-row' }, button('移除此小板', () => {
+      if (!confirm(`移除「${cfg.name}」？（可復原）`)) return;
+      const holeIds = new Set(app.pcbs[cfg.sourceIndex]?.holes.map((x) => x.id) ?? []);
+      app.commit((x) => { x.pcbAssemblies = x.pcbAssemblies.filter((q) => q.id !== id); x.standoffs = x.standoffs.filter((s) => !s.holeId || !holeIds.has(s.holeId)); });
+      app.select(null);
+    }, { kind: 'danger' })));
+}
 
 export function otherProps(app: App, id: string, head: Head, locked: boolean): HTMLElement | null {
   const s = app.state;
@@ -111,7 +132,8 @@ export function otherProps(app: App, id: string, head: Head, locked: boolean): H
     const pcb = app.pcbs[board.sourceIndex];
     return h('div', { class: 'selection' }, head(s.overrides.aliases[id] ?? board.name, 'PCB'),
       kv([['尺寸', `${pcb.board.width} × ${pcb.board.height} × ${pcb.board.thickness} mm`], ['固定孔', `${pcb.holes.length} 個（真實貫穿孔）`], ['組件位置', board.position.join(', ')]]),
-      h('label', { class: 'field' }, h('span', { class: 'field-label' }, '板材顏色'), h('span', { class: 'field-input' }, h('input', { type: 'color', value: board.boardColor, onchange: (e: Event) => app.commit((x) => { const b = x.pcbAssemblies.find((q) => q.id === id); if (b) b.boardColor = (e.target as HTMLInputElement).value; }) }))));
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, '板材顏色'), h('span', { class: 'field-input' }, h('input', { type: 'color', value: board.boardColor, onchange: (e: Event) => app.commit((x) => { const b = x.pcbAssemblies.find((q) => q.id === id); if (b) b.boardColor = (e.target as HTMLInputElement).value; }) }))),
+      board.role === 'sub' ? subBoardControls(app, board.id) : null);
   }
   const e = app.content.entries.get(id);
   const KIND: Record<string, string> = { hole: 'PCB 固定孔', screw: '螺絲', keepout: '淨空區', part: '元件', board: 'PCB' };

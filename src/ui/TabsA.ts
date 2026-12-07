@@ -1,9 +1,12 @@
 import type { App } from '../app/App';
+import { productSection } from './ProductPanel';
+import { importSubBoardFile } from './Toolbar';
 import type { CoordinateConvention, EnclosureParams, Material } from '../models/types';
 import { badge, button, checkField, h, kv, numField, section, selectField } from './dom';
 import { fmt } from '../core/UnitManager';
 import { CONVENTION_NOTE } from '../adapters/CoordinateAdapter';
 import { weightTable } from '../engines/MaterialEngine';
+import { BACK_LABEL, GLASS } from '../engines/PhoneLook';
 import { MATERIAL_CATEGORIES, materialsForCategory } from '../libraries/MaterialLibrary';
 import type { MaterialCategory } from '../models/types';
 
@@ -18,6 +21,11 @@ export function pcbTab(app: App): HTMLElement {
   const list = (arr: typeof parts) => h('table', { class: 'grid-table' }, h('tr', {}, h('th', {}, '名稱'), h('th', {}, '封裝'), h('th', {}, '長×寬×高'), h('th', {}, '旋轉')),
     ...[...arr].sort((a, b) => b.height - a.height).map((p) => h('tr', { class: `click ${app.selected === p.placementId ? 'sel' : ''}`, onclick: () => app.select(p.placementId, { focus: true }) }, h('td', {}, s.overrides.aliases[p.placementId] ?? p.def.name), h('td', {}, p.def.icPackage || p.pkg), h('td', {}, `${p.bodyL}x${p.bodyW}x${p.height}`), h('td', {}, `${p.src.rotation}`))));
   return h('div', {},
+    section(`電路板（${s.pcbAssemblies.length}）`,
+      h('table', { class: 'grid-table' }, h('tr', {}, h('th', {}, '名稱'), h('th', {}, '角色'), h('th', {}, '尺寸'), h('th', {}, '來源')),
+        ...s.pcbAssemblies.map((a) => { const p = app.pcbs[a.sourceIndex]; return h('tr', { class: `click ${app.selected === a.id ? 'sel' : ''}`, onclick: () => app.select(a.id, { focus: true }) }, h('td', {}, a.name), h('td', {}, a.role === 'sub' ? (a.autoPlace ? '小板（自動擺放）' : '小板') : '主板'), h('td', {}, p ? `${p.board.width}×${p.board.height}` : '—'), h('td', {}, s.sources[a.sourceIndex]?.fileName ?? '—')); })),
+      h('div', { class: 'btn-row' }, button('＋ 加入小板（Placement JSON）…', () => importSubBoardFile(app), { kind: 'primary', title: '例如手機的 USB 小板；原始 JSON 不會被修改' })),
+      h('p', { class: 'note' }, s.product.type === 'phone' ? '手機樣板會把小板自動放在機身底端（電池下方），並轉向讓 USB 朝向底框，主板與小板之間以 FPC 連接。可在小板屬性改成手動擺放。' : '小板預設放在原點，請在小板屬性設定位置與旋轉。')),
     section('來源資料',
       kv([['檔案', src.fileName], ['專案', src.projectName], ['來源版本', src.sourceVersion ?? '未知'], ['匯入時間', new Date(src.importedAt || Date.now()).toLocaleString('zh-TW')], ['原始 JSON', badge('唯讀，原封不動內嵌', 'lock')]])),
     section('PCB 摘要',
@@ -54,9 +62,14 @@ export function enclosureTab(app: App): HTMLElement {
   const mat = s.materials[e.material];
   const b = app.build;
   const hsRows = A?.heatsinks.map((h2) => ({ label: h2.hs.name, volume: b?.reports[`hs-${h2.hs.id}`]?.volume ?? 0, material: s.materials[h2.hs.material] ?? s.materials.Aluminum })) ?? [];
-  const encRows = mat && b ? [{ label: '上蓋', volume: b.reports.upper?.volume ?? 0, material: mat }, { label: '下蓋（含螺絲柱與組裝柱）', volume: b.reports.lower?.volume ?? 0, material: mat }] : [];
+  const ph = s.product.phone;
+  const backMat = ph.back.material === 'glass' ? GLASS : ph.back.material === 'metal' ? mat : (s.materials.PC ?? mat);
+  const encRows = mat && b ? (b.phone
+    ? [{ label: '前蓋玻璃', volume: b.reports.upper?.volume ?? 0, material: GLASS }, { label: '中框', volume: b.reports.frame?.volume ?? 0, material: mat }, { label: `背蓋（${BACK_LABEL[ph.back.material]}，含螺絲柱）`, volume: b.reports.back?.volume ?? 0, material: backMat ?? mat }]
+    : [{ label: '上蓋', volume: b.reports.upper?.volume ?? 0, material: mat }, { label: '下蓋（含螺絲柱與組裝柱）', volume: b.reports.lower?.volume ?? 0, material: mat }]) : [];
   const wEnc = weightTable(encRows), wMech = weightTable(hsRows);
   return h('div', {},
+    productSection(app),
     section('設計模式',
       selectField('模式', e.mode, [['auto', 'Auto：依 PCB 包絡自動計算'], ['manual', 'Manual：固定長×寬×高']], (v) => E((x) => { if (v === 'manual' && L) { x.manualL = L.length; x.manualW = L.width; x.manualH = L.height; } x.mode = v; })),
       e.mode === 'manual' ? h('div', {},
@@ -91,6 +104,7 @@ export function enclosureTab(app: App): HTMLElement {
       }, h('span', { class: 'cat-swatch' }), c.label))),
       selectField('材質', e.material, materialsForCategory(e.materialCategory, Object.keys(s.materials)).map((k) => [k, MAT_ZH[k] ?? k] as [string, string]), (v) => E((x) => { x.material = v; }), { key: 'enc-material' }),
       h('p', { class: 'note' }, MATERIAL_CATEGORIES.find((c) => c.id === e.materialCategory)?.note ?? ''),
+      b?.phone ? h('p', { class: 'note' }, '手機樣板：此處顏色套用在「中框」；前蓋為玻璃；背蓋材質與顏色請到上方「產品樣板 → 背蓋」設定。') : null,
       e.materialCategory !== 'acrylic' ? finishEditor(app) : h('p', { class: 'note' }, '透明壓克力使用材質本身的顏色與透明度（可在「編輯 Acrylic 材質參數」調整）。'),
       mat ? kv([['密度', `${mat.density} g/cm³`], ['熱傳導係數', `${mat.thermalConductivity} W/mK`], ['透明度', mat.transparency > 0 ? `${Math.round(mat.transparency * 100)}%` : '不透明']]) : null,
       mat ? materialEditor(app, e.material, mat) : null,

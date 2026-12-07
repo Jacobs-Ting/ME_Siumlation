@@ -1,10 +1,11 @@
 import type {
-  Antenna, CollisionRules, Cutout, EnclosureText, Heatsink, PanelFeature, ImportedSource, MEProjectState, NormalizedPcb, PcbAssemblyConfig, ScrewBoss, Standoff, ThermalPad, Vent, ViewSettings, CustomKeepOut, Material,
+  Antenna, CollisionRules, Cutout, EnclosureText, ProductState, ProductType, SideFace4, Heatsink, PanelFeature, ImportedSource, MEProjectState, NormalizedPcb, PcbAssemblyConfig, ScrewBoss, Standoff, ThermalPad, Vent, ViewSettings, CustomKeepOut, Material,
 } from '../models/types';
 import { DEFAULT_CONVENTION, LEGACY_DEFAULT_CONVENTION } from '../adapters/CoordinateAdapter';
 import { deepClone, deepFreeze, isObj, safeParseJson } from '../adapters/SchemaValidator';
 import { normalizePlacement, sourceInfo } from '../adapters/PlacementAdapter';
 import { DEFAULT_ENCLOSURE } from '../engines/EnclosureEngine';
+import { defaultProduct } from '../engines/ProductEngine';
 import { computeAssemblyAndLayout } from '../engines/BuildPipeline';
 import { standoffsFromHoles } from '../engines/StandoffEngine';
 import { defaultHeatsink } from '../engines/HeatsinkEngine';
@@ -13,7 +14,7 @@ import { categoryOfMaterial, cloneMaterials } from '../libraries/MaterialLibrary
 
 export const DEFAULT_VIEW: ViewSettings = {
   theme: 'dark', displayMode: 'transparent', thermalMode: 'nominal', explode: 0, sectionAxis: 'none', sectionPos: 0.5,
-  showGrid: true, showAxes: true, showBBox: false, showKeepOuts: false, camera: 'perspective',
+  showGrid: true, showAxes: true, showBBox: false, showKeepOuts: false, showAntennaSegments: true, camera: 'perspective',
 };
 
 export const DEFAULT_RULES: CollisionRules = {
@@ -29,7 +30,7 @@ export function emptyState(name = '未命名'): MEProjectState {
     coordinateConvention: { ...DEFAULT_CONVENTION },
     pcbAssemblies: [],
     enclosure: deepClone(DEFAULT_ENCLOSURE),
-    standoffs: [], screwBosses: [], cutouts: [], ventilation: [], panelFeatures: [], texts: [], antennas: [], connectorMating: {}, heatsinks: [], thermalPads: [],
+    standoffs: [], screwBosses: [], cutouts: [], ventilation: [], panelFeatures: [], texts: [], antennas: [], product: defaultProduct(), connectorMating: {}, heatsinks: [], thermalPads: [],
     materials: cloneMaterials(),
     keepOutZones: { showComponentKeepOuts: true, tentativeZ: 3, custom: [] },
     viewSettings: { ...DEFAULT_VIEW },
@@ -40,7 +41,14 @@ export function emptyState(name = '未命名'): MEProjectState {
 }
 
 export function normalizeAll(state: MEProjectState): NormalizedPcb[] {
-  return state.sources.map((s) => normalizePlacement(s.raw, state.coordinateConvention));
+  return state.sources.map((s, i) => prefixIds(normalizePlacement(s.raw, state.coordinateConvention), i));
+}
+
+/** Sub-board sources get an id prefix so two JSON files can never collide (main board ids stay as they are). */
+export function prefixIds(pcb: NormalizedPcb, sourceIndex: number): NormalizedPcb {
+  if (!sourceIndex) return pcb;
+  const p = `s${sourceIndex}:`;
+  return { ...pcb, parts: pcb.parts.map((q) => ({ ...q, placementId: p + q.placementId })), boardCutouts: (pcb.boardCutouts ?? []).map((q) => ({ ...q, placementId: p + q.placementId })), holes: pcb.holes.map((h) => ({ ...h, id: p + h.id })), zones: pcb.zones.map((z) => ({ ...z, id: p + z.id })) };
 }
 
 export interface ImportOutcome { state: MEProjectState; pcbs: NormalizedPcb[]; errors: string[]; warnings: string[] }
@@ -65,6 +73,24 @@ export function importPlacementObject(rawIn: unknown, fileName: string, base?: M
   state.pcbAssemblies = [cfg];
   seedMechanical(state, [pcb]);
   return { state, pcbs: [pcb], errors: [], warnings: pcb.warnings };
+}
+
+/**
+ * Add a second placement JSON as a sub-board (e.g. phone USB 小板). Mutates the state (call inside
+ * app.commit). The raw JSON is embedded unchanged, like the main source.
+ */
+export function addSubBoardToState(state: MEProjectState, text: string, fileName: string, name = 'USB 小板'): { ok: boolean; errors: string[]; warnings: string[]; pcb?: NormalizedPcb } {
+  const parsed = safeParseJson(text);
+  if (!parsed.ok) return { ok: false, errors: [parsed.error], warnings: [] };
+  const raw = deepFreeze(deepClone(parsed.value));
+  const info = sourceInfo(raw);
+  const pcb = normalizePlacement(raw, state.coordinateConvention);
+  if (pcb.errors.length) return { ok: false, errors: pcb.errors, warnings: pcb.warnings };
+  state.sources.push({ fileName, importedAt: new Date().toISOString(), raw, projectName: info.projectName, sourceVersion: info.version });
+  let k = state.pcbAssemblies.length + 1;
+  while (state.pcbAssemblies.some((a) => a.id === `pcb-${k}`)) k++;
+  state.pcbAssemblies.push({ id: `pcb-${k}`, name, sourceIndex: state.sources.length - 1, position: [0, 0, 0], rotation: [0, 0, 0], orientation: 'horizontal', boardColor: '#2b6e4a', visible: true, role: 'sub', autoPlace: true });
+  return { ok: true, errors: [], warnings: pcb.warnings, pcb: prefixIds(pcb, state.sources.length - 1) };
 }
 
 /** Auto-generate standoffs, disabled heatsink candidates and Draft cutouts for external connectors. */
@@ -98,6 +124,7 @@ export function serializeProject(state: MEProjectState, pcbs: NormalizedPcb[]): 
     panelFeatures: s.panelFeatures,
     texts: s.texts,
     antennas: s.antennas,
+    product: s.product,
     connectorMating: s.connectorMating,
     heatsinks: s.heatsinks,
     thermalPads: s.thermalPads,
@@ -140,6 +167,38 @@ export function sanitizeLike<T>(template: T, value: unknown): T {
   return template;
 }
 
+function sanitizeProduct(v: unknown): ProductState {
+  const d = defaultProduct();
+  if (!isObj(v)) return { ...d, confirmed: true }; // projects saved before product templates: keep the box, no dialog
+  const p = sanitizeLike(d, v);
+  const TYPES = ['box', 'phone', 'watch', 'tws-bud', 'tws-case'] as const;
+  p.type = oneOf(p.type, TYPES, 'box');
+  p.detected = isObj(v.detected) && typeof v.detected.confidence === 'number' ? { type: oneOf(v.detected.type as ProductType, TYPES, 'box'), confidence: Math.min(100, Math.max(0, v.detected.confidence)) } : null;
+  const ph = p.phone, raw = isObj(v.phone) ? v.phone : {};
+  ph.frameMaterial = oneOf(ph.frameMaterial, ['aluminum', 'plastic'] as const, 'aluminum');
+  if (isObj(v.phone) && typeof v.phone.displayAuto !== 'boolean') ph.displayAuto = false; // older projects keep their display-driven size
+  ph.back.material = oneOf(ph.back.material, ['glass', 'metal', 'plastic'] as const, 'glass');
+  if (ph.back.color && !/^#[0-9a-fA-F]{6}$/.test(ph.back.color)) ph.back.color = '';
+  ph.battery.place = oneOf(ph.battery.place, ['auto', 'end', 'side'] as const, 'auto');
+  const cl = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+  ph.grille.holeD = cl(ph.grille.holeD, 0.2, 3); ph.grille.pitch = Math.max(cl(ph.grille.pitch, 0.4, 10), ph.grille.holeD + 0.2); ph.grille.count = Math.round(cl(ph.grille.count ?? 3, 1, 12));
+  ph.displayInch = cl(ph.displayInch, 1, 12); ph.aspect = cl(ph.aspect, 1, 3); ph.bezel = cl(ph.bezel, 0, 10); ph.displayModuleT = cl(ph.displayModuleT, 0.2, 10);
+  ph.battery.l = cl(ph.battery.l, 5, 200); ph.battery.w = cl(ph.battery.w, 5, 120); ph.battery.h = cl(ph.battery.h, 0.5, 20);
+  ph.breakWidth = cl(ph.breakWidth, 0.1, 10); ph.breakOffset = cl(ph.breakOffset, 0, 80); ph.bumpH = cl(ph.bumpH, 0, 10); ph.bumpMargin = cl(ph.bumpMargin, 0, 20);
+  const ids = (x: unknown) => (Array.isArray(x) ? x.filter((i): i is string => typeof i === 'string').map((i) => i.slice(0, 200)).slice(0, 500) : []);
+  ph.antennaContacts = ids(raw.antennaContacts); ph.exposedPogo = ids(raw.exposedPogo);
+  ph.cameraFacing = {};
+  if (isObj(raw.cameraFacing)) for (const [k, f] of Object.entries(raw.cameraFacing).slice(0, 200)) ph.cameraFacing[k.slice(0, 200)] = oneOf(f as 'front', ['front', 'rear', 'none'] as const, 'none');
+  ph.breaks = sanitizeList({ id: '', face: 'front' as SideFace4, u: 0, width: 1.2, auto: true }, raw.breaks, ['id']).slice(0, 100).map((b) => ({ ...b, face: oneOf(b.face, ['front', 'rear', 'left', 'right'] as const, 'front'), width: cl(b.width, 0.1, 10) }));
+  const w = p.watch;
+  w.shape = oneOf(w.shape, ['round', 'square'] as const, 'round');
+  w.displaySize = cl(w.displaySize, 0, 100); w.displayModuleT = cl(w.displayModuleT, 0.2, 10); w.lugWidth = cl(w.lugWidth, 8, 40); w.sensorD = cl(w.sensorD, 2, 40); w.bezelDrop = cl(w.bezelDrop, 0.2, 10);
+  w.sensorPart = isObj(v.watch) && typeof v.watch.sensorPart === 'string' ? v.watch.sensorPart.slice(0, 200) : null;
+  const t = p.tws;
+  t.nozzleD = cl(t.nozzleD, 1, 15); t.nozzleL = cl(t.nozzleL, 0.5, 30); t.nozzleTilt = cl(t.nozzleTilt, 0, 80); t.lidRatio = cl(t.lidRatio, 0.2, 0.9);
+  return p;
+}
+
 function sanitizeList<T>(tpl: T, v: unknown, required: (keyof T)[] = []): T[] {
   if (!Array.isArray(v)) return [];
   return v.filter(isObj).map((x) => sanitizeLike(tpl, x)).filter((x) => required.every((k) => (x as Record<string, unknown>)[k as string] !== ''));
@@ -149,7 +208,7 @@ const TPL_STANDOFF: Standoff = { id: '', name: '', holeId: '', x: 0, y: 0, heigh
 const TPL_BOSS: ScrewBoss = { id: '', name: '', x: 0, y: 0, od: 6.5, screw: 'M2.5', fixing: 'self-tapping', locked: false };
 const TPL_CUT: Cutout = { ...newCutout('front', 0, 0), id: '', linkedPlacementId: '' };
 const TPL_VENT: Vent = { id: '', name: '', face: 'top', cu: 0, cv: 0, pattern: 'circle', holeSize: 3, slotLength: 10, pitch: 5, rows: 4, cols: 6, rotation: 0, edgeMargin: 3, locked: false };
-const TPL_PF: PanelFeature = { id: '', name: '', kind: 'led', face: 'front', cu: 0, cv: 0, rotation: 0, size: 3, height: 3, clearance: 0.1, protrusion: 0.6, depth: 5, color: '#30d158', lit: true, label: '', locked: false };
+const TPL_PF: PanelFeature = { id: '', name: '', kind: 'led', face: 'front', cu: 0, cv: 0, rotation: 0, size: 3, height: 3, clearance: 0.1, protrusion: 0.6, depth: 5, color: '#30d158', lit: true, label: '', actuates: '', locked: false };
 const TPL_TXT: EnclosureText = { id: '', name: '', text: '', face: 'front', cu: 0, cv: 0, rotation: 0, size: 5, font: 'sans', bold: true, mode: 'engrave', depth: 0.4, color: '#ffffff', locked: false };
 const TPL_ANT: Antenna = { id: '', name: '', placementId: '', preset: 'custom', plug: 'sma', engage: 5, nutD: 9, nutL: 9, hingeOffset: 18, hingeD: 9, bodyLength: 100, bodyD: 10, tipD: 8, angle: 90, swivel: 0, color: '#1c1d20', showSweep: true, locked: false };
 const TPL_HS: Heatsink = { id: '', name: '', placementId: '', enabled: false, length: 10, width: 10, totalHeight: 10, baseThickness: 2, finThickness: 1, finCount: 4, finDirection: 'x', timThickness: 0, material: 'Aluminum', locked: false };
@@ -178,10 +237,11 @@ export function loadProjectText(text: string): LoadOutcome {
   }
   st.sources = sources;
   st.coordinateConvention = sanitizeLike(st.coordinateConvention, v.coordinateConvention);
-  const tplA: PcbAssemblyConfig = { id: 'pcb-1', name: 'PCB 1', sourceIndex: 0, position: [0, 0, 0], rotation: [0, 0, 0], orientation: 'horizontal', boardColor: '#1f6b3a', visible: true };
+  const tplA: PcbAssemblyConfig = { id: 'pcb-1', name: 'PCB 1', sourceIndex: 0, position: [0, 0, 0], rotation: [0, 0, 0], orientation: 'horizontal', boardColor: '#1f6b3a', visible: true, role: 'main', autoPlace: false };
   st.pcbAssemblies = Array.isArray(v.pcbAssemblies) ? v.pcbAssemblies.filter(isObj).map((a) => {
     const c = sanitizeLike(tplA, a);
     c.position = vec3(a.position); c.rotation = vec3(a.rotation);
+    c.role = oneOf(String(c.role), ['main', 'sub'] as const, 'main');
     return c;
   }).filter((a) => a.sourceIndex >= 0 && a.sourceIndex < sources.length) : [];
   if (!st.pcbAssemblies.length && sources.length) st.pcbAssemblies = [tplA];
@@ -200,6 +260,7 @@ export function loadProjectText(text: string): LoadOutcome {
     a.engage = cl(a.engage, 0, 15); a.nutD = cl(a.nutD, 2, 30); a.nutL = cl(a.nutL, 1, 40); a.hingeOffset = cl(a.hingeOffset, a.nutL, 80); a.hingeD = cl(a.hingeD, 2, 30);
     a.bodyLength = cl(a.bodyLength, 5, 600); a.bodyD = cl(a.bodyD, 2, 40); a.tipD = cl(a.tipD, 1, 40); a.angle = cl(a.angle, 0, 90); a.swivel = ((a.swivel % 360) + 360) % 360;
   }
+  st.product = sanitizeProduct(v.product);
   st.connectorMating = {};
   if (isObj(v.connectorMating)) for (const [k, m] of Object.entries(v.connectorMating).slice(0, 500)) {
     if (!isObj(m)) continue;

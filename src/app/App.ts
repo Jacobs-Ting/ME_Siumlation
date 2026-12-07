@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { MEProjectState, NormalizedPcb } from '../models/types';
 import { HistoryManager } from '../core/HistoryManager';
-import { applySnapshot, designSnapshot, emptyState, importPlacementText, loadProjectText, normalizeAll, seedMechanical, serializeProject } from '../core/ProjectManager';
+import { addSubBoardToState, applySnapshot, designSnapshot, emptyState, importPlacementText, loadProjectText, normalizeAll, seedMechanical, serializeProject } from '../core/ProjectManager';
 import { kvGet, kvSet, type AutosaveRecord } from '../core/Persistence';
 import { computeAssemblyAndLayout, disposeBuild, runBuild, type BuildResult } from '../engines/BuildPipeline';
 import type { AssemblyModel, EnclosureLayout } from '../engines/EnclosureEngine';
@@ -16,6 +16,10 @@ import { MeasurementTool } from '../viewer/MeasurementTool';
 import { newCutout } from '../engines/CutoutEngine';
 import type { Face, PanelFeatureKind } from '../models/types';
 import { faceFrame, facePoint, type FaceFrame } from '../engines/CutoutEngine';
+import { openProductDialog } from '../ui/ProductDialog';
+import { detectProduct } from '../engines/ProductDetector';
+import { applyProduct, choicesFromDetection } from '../engines/ProductApply';
+import { standoffsFromHoles } from '../engines/StandoffEngine';
 import { FEATURE_LABEL, newPanelFeature } from '../engines/PanelFeatureEngine';
 import { newText } from '../engines/TextEngine';
 import { download, preserveFocus, toast } from '../ui/dom';
@@ -92,7 +96,45 @@ export class App {
     this.replaceState(r.state, r.pcbs);
     this.importWarnings = r.warnings;
     toast(`已匯入 ${fileName}：${r.pcbs[0].parts.length} 個元件、${r.pcbs[0].holes.length} 個固定孔${r.warnings.length ? `，${r.warnings.length} 則警告` : ''}`, 'ok');
+    if (!this.state.product.confirmed) setTimeout(() => openProductDialog(this, 'import'), 50);
     return true;
+  }
+
+  /** Import another placement JSON as a sub-board (phone USB 小板). */
+  addSubBoard(text: string, fileName: string) {
+    if (!this.hasProject) { toast('請先匯入主板 Placement JSON', 'error'); return false; }
+    let r: ReturnType<typeof addSubBoardToState> = { ok: false, errors: [], warnings: [] };
+    this.commit((s) => {
+      r = addSubBoardToState(s, text, fileName);
+      if (r.ok && s.product.type !== 'box' && s.product.confirmed) {
+        const pcbs = normalizeAll(s);
+        const det = detectProduct(pcbs, s.sources[0]?.projectName ?? s.project.name);
+        const ch = structuredClone(s.product);
+        const fresh = choicesFromDetection(det, s.product);
+        // keep the user's choices, add what the sub-board brings (antenna springs, pogo, cameras)
+        const added = new Set(pcbs[pcbs.length - 1]?.parts.map((p) => p.placementId) ?? []);
+        ch.phone.antennaContacts = [...new Set([...ch.phone.antennaContacts, ...fresh.phone.antennaContacts.filter((id) => added.has(id))])];
+        ch.phone.exposedPogo = [...new Set([...ch.phone.exposedPogo, ...fresh.phone.exposedPogo.filter((id) => added.has(id))])];
+        for (const [k, v] of Object.entries(fresh.phone.cameraFacing)) if (!(k in ch.phone.cameraFacing)) ch.phone.cameraFacing[k] = v;
+        applyProduct(s, pcbs, ch, det);
+      }
+    }, { rebuild: 'parts' });
+    if (!r.ok) { toast(`小板匯入失敗：${r.errors.slice(0, 3).join('；')}`, 'error', 8000); return false; }
+    toast(`已加入小板 ${fileName}：${r.pcb?.parts.length ?? 0} 個元件${this.state.product.type === 'phone' ? '，已自動放在電池下方的機身底端' : '，請在 PCB 屬性設定位置'}`, 'ok', 6000);
+    return true;
+  }
+
+  /** Sub-board mounting holes: keep their standoffs on the holes when the board is moved / auto-placed. */
+  private syncSubStandoffs(): boolean {
+    const A = this.assembly, L = this.layout;
+    if (!A || !L) return false;
+    let changed = false;
+    for (const b of A.boards.filter((x) => x.cfg.role === 'sub')) for (const hole of b.pcb.holes) {
+      const so = this.state.standoffs.find((x) => x.holeId === hole.id);
+      if (!so) { this.state.standoffs.push(...standoffsFromHoles([hole], L.standoffHeight).map((x) => ({ ...x, name: `${b.cfg.name} 螺絲柱` }))); changed = true; }
+      else if (!so.locked && (Math.abs(so.x - hole.cx) > 1e-3 || Math.abs(so.y - hole.cy) > 1e-3)) { so.x = hole.cx; so.y = hole.cy; changed = true; }
+    }
+    return changed;
   }
 
   openProject(text: string) {
@@ -205,8 +247,9 @@ export class App {
         this.layout = b.layout;
         const firstPcb = this.pcbs[0];
         this.keepOuts = this.state.keepOutZones.showComponentKeepOuts || this.state.keepOutZones.custom.length || (firstPcb?.zones.length ?? 0)
-          ? buildKeepOuts(b.assembly.parts, this.pcbs.flatMap((p) => p.holes), this.pcbs.flatMap((p) => p.zones), this.state.keepOutZones, b.assembly.boardThickness).filter((k) => this.state.keepOutZones.showComponentKeepOuts || (k.origin !== 'component-same' && k.origin !== 'component-opposite'))
+          ? buildKeepOuts(b.assembly.parts, b.assembly.boards.flatMap((x) => x.pcb.holes), b.assembly.boards.flatMap((x) => x.pcb.zones), this.state.keepOutZones, b.assembly.boardThickness).filter((k) => this.state.keepOutZones.showComponentKeepOuts || (k.origin !== 'component-same' && k.origin !== 'component-opposite'))
           : [];
+        if (this.syncSubStandoffs()) { this.scheduleBuild(0); }
         this.content.setBuild(b, this.state, this.keepOuts);
         const mat = this.state.materials[this.state.enclosure.material];
         if (mat) {

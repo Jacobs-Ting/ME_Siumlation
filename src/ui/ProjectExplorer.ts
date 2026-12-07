@@ -39,9 +39,20 @@ export function renderExplorer(app: App, el: HTMLElement) {
         { key: 'grp-ribs', label: '補強肋', children: s.standoffs.filter((x) => x.ribs).map((x) => ({ id: `rib-${x.id}`, selectId: x.id, label: `${x.name} 補強肋`, meta: `${x.ribCount}×` })) },
       ] },
       { key: 'grp-enc', label: `外殼（${s.enclosure.mode === 'auto' ? '自動' : '手動'}）`, children: [
-        { id: 'upper', label: '上蓋' },
-        { id: 'lower', label: '下蓋', meta: '含螺絲柱' },
-        { id: 'walls', selectId: 'upper', label: '側壁', meta: '屬於上下蓋' },
+        ...(app.build?.phone ? [
+          { id: 'upper', label: '前蓋玻璃' },
+          { key: 'grp-frame', label: `中框（${app.build.phone.segments.length} 段，天線段 ${app.build.phone.segments.filter((x) => x.antenna).length}）`, children: app.build.phone.segments.map((sg, i) => ({ id: `frame-${i}`, label: sg.antenna ? `天線段・${sg.length.toFixed(0)} mm` : `中框段 ${i + 1}`, meta: sg.antenna ? `${(75000 / Math.max(1, sg.length)).toFixed(0)} MHz λ/4` : '接地' })) },
+          { id: 'lower', label: '背蓋', meta: '含螺絲柱' },
+          ...(app.layout?.product?.fpc || app.layout?.product?.subFpc ? [{ key: 'grp-fpc', label: 'FPC', children: [
+            ...(app.layout?.product?.subFpc ? [{ id: 'fpc-sub', label: '主板－小板 FPC', meta: `${app.layout.product.subFpc.length.toFixed(0)} mm` }] : []),
+            ...(app.layout?.product?.fpc ? [{ id: 'fpc-battery', label: '電池 FPC', meta: `${app.layout.product.fpc.length.toFixed(0)} mm` }] : []),
+            ...(app.layout?.product?.battery ? [{ id: 'battery', label: '電池', meta: '示意' }] : []),
+          ] }] : []),
+        ] : [
+          { id: 'upper', label: '上蓋' },
+          { id: 'lower', label: '下蓋', meta: '含螺絲柱' },
+          { id: 'walls', selectId: 'upper', label: '側壁', meta: '屬於上下蓋' },
+        ]),
         { key: 'grp-cut', label: `連接器開孔（${s.cutouts.length}）`, children: s.cutouts.map((c) => ({ id: c.id, label: c.name, meta: c.status === 'draft' ? '草稿' : '已確認', mech: true })) },
         { key: 'grp-pf', label: `狀態燈／開關按鈕（${s.panelFeatures.length}）`, children: s.panelFeatures.map((x) => ({ id: x.id, label: x.name, meta: FEATURE_LABEL[x.kind], mech: true })) },
         { key: 'grp-ant', label: `天線（選配）（${s.antennas.length}）`, children: s.antennas.map((x) => ({ id: x.id, label: x.name, meta: `${x.angle}°`, mech: true })) },

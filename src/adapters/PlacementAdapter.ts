@@ -1,5 +1,5 @@
 import type {
-  ComponentDef, CoordinateConvention, KeepOutKind, MountingHole, NormalizedPcb, PartInstance, Side, SourcePlacement, SourceZone,
+  BoardOutline, ComponentDef, CoordinateConvention, NormalizedBoard, KeepOutKind, MountingHole, NormalizedPcb, PartInstance, Side, SourcePlacement, SourceZone,
 } from '../models/types';
 import { coord, dim, isObj, parseBoolOrNum, parseNum, str, validatePlacementRoot } from './SchemaValidator';
 import { placeInWorld, rotatedAabb } from './CoordinateAdapter';
@@ -40,6 +40,9 @@ export function parseComponent(c: Record<string, unknown>, problems: string[]): 
     heatsinkThetaSa: nonNeg(c.heatsinkThetaSa, `${name}.heatsinkThetaSa`, p),
     heatsinkThetaCs: nonNeg(c.heatsinkThetaCs, `${name}.heatsinkThetaCs`, p),
     screwSize: str(c.screwSize) || null,
+    spec: `${str(c.packageSpec)} ${str(c.connectorVariant)}`.trim().slice(0, 200),
+    cutoutRadius: parseNum(c.cutoutRadius),
+    cutoutGap: gapField(c),
     holeDiameter: dim(c.holeDiameter, `${name}.holeDiameter`, p),
     padDiameter: dim(c.padDiameter, `${name}.padDiameter`, p),
   };
@@ -52,6 +55,64 @@ function nonNeg(v: unknown, label: string, problems: string[]): number | null {
   const n = parseNum(v);
   if (n === null || n < 0) { problems.push(`${label}：無效（${JSON.stringify(v).slice(0, 30)}），視為未知`); return null; }
   return n;
+}
+
+/**
+ * Optional board outline (STRATUM extension). Accepted forms (board units, origin top-left, y down):
+ *   board.shape: "circle" | "round" | "rect" | "roundrect" (+ board.cornerRadius)
+ *     "round" = rounded rectangle when a corner radius is given or the board is not square, else a circle
+ *   board.outline: { shape: "circle", diameter? , cx?, cy? } | { shape: "roundrect", radius }
+ *                | { shape: "polygon", points: [[x,y], ...] }
+ */
+export function parseOutline(b: Record<string, unknown>, W: number, H: number, scale: number, warnings: string[]): BoardOutline | null {
+  const o = isObj(b.outline) ? b.outline : null;
+  const shape = str(o?.shape ?? o?.kind ?? b.shape).trim().toLowerCase();
+  if (!shape) return null;
+  if (shape === 'rect' || shape === 'rectangle') { const r0 = parseNum(o?.radius ?? b.cornerRadius); return r0 && r0 > 0 ? { kind: 'roundrect', r: Math.min(r0 * scale, W / 2, H / 2) } : { kind: 'rect' }; }
+  const rIn = parseNum(o?.radius ?? o?.cornerRadius ?? b.cornerRadius);
+  // "round" is ambiguous: with a corner radius, or on a non-square board, it means a rounded rectangle
+  const roundIsCircle = shape === 'round' && (rIn === null || rIn <= 0) && Math.abs(W - H) < 1e-6;
+  if (shape === 'circle' || shape === 'disc' || shape === 'ellipse-circle' || roundIsCircle) {
+    const d = parseNum(o?.diameter);
+    const r = d && d > 0 ? Math.min((d * scale) / 2, W / 2, H / 2) : Math.min(W, H) / 2;
+    const cx = parseNum(o?.cx), cy = parseNum(o?.cy);
+    if (Math.abs(W - H) > 1e-6 && !(d && d > 0)) warnings.push(`板子外型為圓形，但寬高不同（${W}×${H}），以內切圓 Ø${(2 * r).toFixed(1)} 處理`);
+    return { kind: 'circle', cx: cx !== null ? cx * scale : W / 2, cy: cy !== null ? H - cy * scale : H / 2, r };
+  }
+  if (shape === 'round' || shape === 'roundrect' || shape === 'rounded' || shape === 'roundedrect' || shape === 'rounded-rect' || shape === 'rounded_rect') {
+    return { kind: 'roundrect', r: Math.max(0, Math.min((rIn ?? 2) * scale, W / 2, H / 2)) };
+  }
+  if (shape === 'polygon' && Array.isArray(o?.points)) {
+    const pts = (o!.points as unknown[]).filter((p): p is [number, number] => Array.isArray(p) && p.length >= 2 && p.every((x) => typeof x === 'number' && Number.isFinite(x))).slice(0, 2000)
+      .map(([x, y]) => [x * scale, H - y * scale] as [number, number]);
+    if (pts.length >= 3) return { kind: 'polygon', pts };
+    warnings.push('board.outline 多邊形點數不足，改用矩形');
+    return null;
+  }
+  warnings.push(`不支援的板子外型 "${shape}"，改用矩形`);
+  return null;
+}
+
+/** STRATUM "Cutout" components are through-board cut-outs (e.g. a camera module sinking through the PCB). */
+/** STRATUM field name for the module-to-hole gap is not fixed; accept any *cutout/hole/through* + *gap/clearance* key. */
+function gapField(c: Record<string, unknown>): number | null {
+  for (const [k, v] of Object.entries(c)) {
+    if (/(cut-?out|hole|through|module|pocket|撈空|孔).*(gap|clear|間隙)|(gap|clear|間隙).*(cut-?out|hole|through|撈空|孔)/i.test(k)) {
+      const n = parseNum(v); if (n !== null && n >= 0 && n < 10) return n;
+    }
+  }
+  return null;
+}
+
+/** A real module mounted through a board opening (e.g. 後鏡頭模組（穿板，自動撈空）): keep the part AND cut the board. */
+export function isThroughBoardModule(d: ComponentDef) {
+  if (/^\s*(board\s*)?cut-?out\s*$/i.test(d.type)) return false;
+  return /穿板|through[\s-]?board|自動[撈挖]空/i.test(`${d.name} ${d.type} ${d.spec ?? ''}`);
+}
+
+export function isBoardCutout(d: ComponentDef) {
+  if (isThroughBoardModule(d)) return false;
+  return /^\s*(board\s*)?cut-?out\s*$/i.test(d.type) || /撈空|挖空|board\s*cut-?out/i.test(`${d.type} ${d.spec ?? ''}`);
 }
 
 function zoneKind(s: string): KeepOutKind {
@@ -85,7 +146,11 @@ export function normalizePlacement(raw: unknown, conv: CoordinateConvention): No
   let bt = dim(b.thickness, 'board.thickness', warnings);
   if (bt === null) { bt = 1.6; warnings.push('缺少 board.thickness，暫定為 1.6 mm'); }
   if (bw === null || bh === null) return empty;
-  const board = { width: bw * scale, height: bh * scale, thickness: bt * scale, unit: 'mm' as const };
+  const board: NormalizedBoard = { width: bw * scale, height: bh * scale, thickness: bt * scale, unit: 'mm' as const };
+  board.outline = parseOutline(b, board.width, board.height, scale, warnings);
+  const proj = isObj(raw.project) ? raw.project : {};
+  const hint = str(raw.productType ?? proj.productType ?? b.productType).trim();
+  board.productHint = hint ? hint.slice(0, 40) : null;
 
   const defs = new Map<string, ComponentDef>();
   for (const c of raw.components as unknown[]) {
@@ -97,6 +162,7 @@ export function normalizePlacement(raw: unknown, conv: CoordinateConvention): No
   }
 
   const parts: PartInstance[] = [];
+  const boardCutouts: PartInstance[] = [];
   const holes: MountingHole[] = [];
   const placedIds = new Set<string>();
   const seenPlacement = new Set<string>();
@@ -154,7 +220,7 @@ export function normalizePlacement(raw: unknown, conv: CoordinateConvention): No
     const f = placeInWorld(src.x, src.y, rotation, boxW, boxH, side, board.width, board.height, conv);
     const pkg = classifyPackage(def);
     const connector = pkg === 'Connector' || pkg === 'SMA'
-      ? classifyConnector(`${def.type} ${def.name} ${def.icPackage} ${def.partNumber}`, true)
+      ? classifyConnector(`${def.type} ${def.name} ${def.icPackage} ${def.partNumber} ${def.spec ?? ''}`, true)
       : null;
     const z0 = side === 'top' ? board.thickness : -h;
     const z1 = side === 'top' ? board.thickness + h : 0;
@@ -162,7 +228,20 @@ export function normalizePlacement(raw: unknown, conv: CoordinateConvention): No
     if (aabb.minX < -1e-6 || aabb.minY < -1e-6 || aabb.maxX > board.width + 1e-6 || aabb.maxY > board.height + 1e-6) {
       pw2.push('超出 PCB 外框');
     }
-    parts.push({ placementId: pid, componentId: cid, def, pkg, side, src, cx: f.cx, cy: f.cy, bodyL: L, bodyW: W, angleDeg: f.angleDeg, height: h, z0, z1, aabb, connector, warnings: pw2 });
+    const inst: PartInstance = { placementId: pid, componentId: cid, def, pkg, side, src, cx: f.cx, cy: f.cy, bodyL: L, bodyW: W, angleDeg: f.angleDeg, height: h, z0, z1, aabb, connector, warnings: pw2 };
+    if (isBoardCutout(def)) { boardCutouts.push({ ...inst, z0: 0, z1: board.thickness, height: board.thickness }); return; }
+    if (isThroughBoardModule(def)) {
+      // module passes through the board: total height h measured across the board, (h − t) sticks out on its mounting side
+      const t = board.thickness, out = Math.max(h - t, 0);
+      inst.z0 = side === 'top' ? 0 : -out; inst.z1 = side === 'top' ? t + out : t;
+      const gap = def.cutoutGap ?? 0.3;
+      if (def.cutoutGap == null) pw2.push('穿板模組：JSON 未提供孔邊間隙，假設 0.3 mm');
+      pw2.push(`穿板安裝：板子挖孔 ${(L + 2 * gap).toFixed(2)} × ${(W + 2 * gap).toFixed(2)} mm，模組凸出${side === 'top' ? '正' : '背'}面 ${out.toFixed(2)} mm`);
+      const cdef = { ...def, name: `${def.name}（穿板撈空）`, type: 'Cutout' };
+      boardCutouts.push({ ...inst, placementId: `${pid}:cut`, def: cdef, throughOf: pid, bodyL: L + 2 * gap, bodyW: W + 2 * gap, z0: 0, z1: t, height: t,
+        aabb: rotatedAabb(f.cx, f.cy, L + 2 * gap, W + 2 * gap, f.angleDeg), warnings: [] });
+    }
+    parts.push(inst);
   });
 
   const unplacedComponentIds = [...defs.keys()].filter((id) => !placedIds.has(id));
@@ -185,7 +264,7 @@ export function normalizePlacement(raw: unknown, conv: CoordinateConvention): No
     });
   }
 
-  return { board, parts, holes, zones, unplacedComponentIds, warnings, errors };
+  return { board, parts, holes, boardCutouts, zones, unplacedComponentIds, warnings, errors };
 }
 
 function near(a: number, b: number) { return Math.abs(a - b) < 0.01; }

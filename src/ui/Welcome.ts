@@ -2,6 +2,9 @@ import type { App } from '../app/App';
 import { button, clear, h, toast } from './dom';
 import { importPlacementFile, openProjectFile } from './Toolbar';
 import sampleText from '../../examples/placement-v3-sample.json?raw';
+import phoneText from '../../examples/placement-v3-phone-sample.json?raw';
+import watchText from '../../examples/placement-v3-watch-sample.json?raw';
+import twsText from '../../examples/placement-v3-tws-sample.json?raw';
 
 export function renderWelcome(app: App, el: HTMLElement) {
   clear(el);
@@ -20,6 +23,11 @@ export function renderWelcome(app: App, el: HTMLElement) {
         catch (e) { toast(`無法載入範例：${(e as Error).message}`, 'error'); }
       }, { kind: 'ghost', title: '去識別化的範例資料，可重現驗收測試數值' }),
     ),
+    h('div', { class: 'welcome-actions' },
+      h('span', { class: 'muted' }, '產品樣板範例（合成資料）：'),
+      button('手機', () => app.loadPlacement(phoneText, 'placement-v3-phone-sample.json'), { kind: 'ghost' }),
+      button('智慧手錶', () => app.loadPlacement(watchText, 'placement-v3-watch-sample.json'), { kind: 'ghost' }),
+      button('TWS 耳機', () => app.loadPlacement(twsText, 'placement-v3-tws-sample.json'), { kind: 'ghost' })),
     rec ? h('div', { class: 'autosave' }, `發現自動存檔的專案：「${rec.name}」（${new Date(rec.savedAt).toLocaleString('zh-TW')}） `, button('還原', () => app.restoreAutosave(), { kind: 'primary' })) : null,
     h('div', { class: 'drop-hint muted' }, '提示：也可以直接把 .json／.me.json 檔案拖曳到此視窗。'),
   ));

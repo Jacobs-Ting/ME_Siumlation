@@ -11,6 +11,13 @@ export async function importPlacementFile(app: App) {
   app.loadPlacement(await f.text(), f.name);
 }
 
+export async function importSubBoardFile(app: App) {
+  const f = await pickFile('.json,application/json');
+  if (!f) return;
+  if (f.size > 50 * 1024 * 1024) { alert('檔案過大'); return; }
+  app.addSubBoard(await f.text(), f.name);
+}
+
 export async function openProjectFile(app: App) {
   const f = await pickFile('.json,.me.json,application/json');
   if (!f) return;
@@ -73,6 +80,7 @@ export function renderViewBar(app: App, bar: HTMLElement) {
       toggle('座標軸', v.showAxes, () => app.setView((x) => { x.showAxes = !x.showAxes; })),
       toggle('包圍盒', v.showBBox, () => app.setView((x) => { x.showBBox = !x.showBBox; }), '可見物件的包圍盒'),
       toggle('淨空區', v.showKeepOuts, () => app.setView((x) => { x.showKeepOuts = !x.showKeepOuts; })),
+      app.build?.phone ? toggle('天線段', v.showAntennaSegments !== false, () => app.setView((x) => { x.showAntennaSegments = x.showAntennaSegments === false; }), '中框天線段的金色標示與 ANT 標籤（不影響幾何與 STL）') : null,
       toggle('📏 量測', app.tool === 'measure', () => app.setTool('measure'), '兩點距離量測（Esc 離開）'),
       toggle('＋ 開孔', app.tool === 'add-cutout', () => app.setTool('add-cutout'), '點選外殼表面以新增開孔'),
       h('button', { class: 'vbtn', onclick: () => { const u = app.sm.screenshot('image/png', false); const a = h('a', { href: u, download: `${app.state.project.name}-view.png` }); a.click(); }, title: '截圖（PNG）' }, '📷')),

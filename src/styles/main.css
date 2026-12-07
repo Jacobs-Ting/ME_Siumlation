@@ -199,3 +199,28 @@ body.dragging #viewport-wrap::after { content: '放開以匯入：.json（Placem
 .finish { margin: 8px 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel2); }
 .mating { margin: 8px 0; padding: 8px; border: 1px solid color-mix(in srgb, #d4af37 45%, var(--line)); border-radius: 6px; background: color-mix(in srgb, #d4af37 6%, var(--panel)); }
 .mating-title { font-weight: 700; margin-bottom: 4px; color: #d4af37; }
+
+/* ---- product dialog ---- */
+.modal-overlay { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
+.modal { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,.5); max-height: 92vh; overflow: auto; }
+.product-modal { width: min(980px, 96vw); padding: 18px 22px; }
+.modal-head h2 { margin: 0 0 6px; font-size: 18px; }
+.det-line { margin-bottom: 10px; }
+.type-cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 8px 0 10px; }
+.type-card { text-align: left; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: inherit; cursor: pointer; position: relative; overflow: hidden; }
+.type-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.tc-name { font-weight: 600; font-size: 13px; }
+.tc-pct { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.tc-bar { height: 3px; background: var(--accent); margin-top: 6px; border-radius: 2px; }
+.evidence { margin: 4px 0 10px; font-size: 12px; }
+.evidence ul { margin: 6px 0 0; padding-left: 18px; columns: 2; }
+.evidence li.neg { color: var(--muted); }
+.opt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.opt-title { font-weight: 600; margin: 10px 0 6px; color: var(--accent); }
+.chk { display: grid; grid-template-columns: 18px auto 1fr; gap: 6px; align-items: center; padding: 3px 0; }
+.chk .muted { font-size: 11px; text-align: right; }
+.row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.modal-foot { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.modal-foot .muted { margin-right: auto; font-size: 12px; }
+@media (max-width: 760px) { .opt-grid { grid-template-columns: 1fr; } .type-cards { grid-template-columns: repeat(2, 1fr); } }
+.ant-label { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: rgba(224,160,48,.92); color: #1a1205; font-weight: 600; white-space: nowrap; pointer-events: none; }

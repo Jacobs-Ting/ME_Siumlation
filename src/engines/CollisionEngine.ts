@@ -9,6 +9,9 @@ import { standoffHoleD, standoffZ } from './StandoffEngine';
 import { FACE_ZH } from '../ui/i18n';
 import { featureBody, placementIssues } from './PanelFeatureEngine';
 import { textIssues } from './TextEngine';
+import { PRODUCT_LABEL } from './ProductDetector';
+import { bumpRect, rearCameras, receiverGrilles } from './ProductEngine';
+import type { SideFace4 } from '../models/types';
 import { angleRanges, antennaObstacles, antennaPose, poseHits, resolveAntennas, sweepHits } from './AntennaEngine';
 import { alignedCutoutValues, barrelBody, barrelCoverage, computeBarrel, hasThreadedBarrel, matingFor, type Barrel } from './ConnectorEngine';
 import { newCutout } from './CutoutEngine';
@@ -67,6 +70,7 @@ export function runDrc(inp: DrcInput): DrcResult[] {
   rulePanel(ctx);
   ruleText(ctx);
   ruleAntenna(ctx);
+  ruleProduct(ctx);
   ruleMisc(ctx);
   return out;
 }
@@ -146,7 +150,10 @@ function ruleWalls(c: Ctx) {
   const sum = { top: { worst: Infinity, n: 0, bad: 0 }, bottom: { worst: Infinity, n: 0, bad: 0 } };
   // one Auto Fix that clears the worst top-side shortfall (not just the clicked item)
   const topNeed = Math.max(0, ...vertical.filter((v) => v.side === 'top').map((v) => e.clearTop - (inner.maxZ - v.body.z1)));
+  const ph = L.product?.type === 'phone' && state.product.phone.features.cameraBump ? state.product.phone : null;
+  const inBump = new Set(ph ? Object.entries(ph.cameraFacing).filter(([, f]) => f === 'rear').map(([k]) => k) : []);
   for (const v of vertical) {
+    if (v.part && inBump.has(v.part.placementId)) continue; // rear cameras sink into the camera bump (checked by R21)
     const top = v.side === 'top';
     const act = top ? inner.maxZ - v.body.z1 : v.body.z0 - inner.minZ;
     const req = top ? e.clearTop : e.clearBottom;
@@ -278,7 +285,7 @@ function rulePanel(c: Ctx) {
   const e = state.enclosure;
   if (!state.panelFeatures.length) return;
   const bodies = state.panelFeatures.map((f) => featureBody(f, L, faceFrame(f.face, L, e.wall, e.upperT, e.lowerT)));
-  c.pairCheck('R17', '狀態燈／按鈕本體與內部物件', bodies, [...c.boardBodies, ...c.partBodies, ...c.standoffBodies, ...c.bossBodies, ...c.hsBodies], state.collisionRules.minComponentToMech, '移動狀態燈／按鈕位置，或縮短背後本體深度');
+  c.pairCheck('R17', '狀態燈／按鈕本體與內部物件', bodies, [...c.boardBodies, ...c.partBodies, ...c.standoffBodies, ...c.bossBodies, ...c.hsBodies], state.collisionRules.minComponentToMech, '移動狀態燈／按鈕位置，或縮短背後本體深度', (a, b) => { const f = state.panelFeatures.find((x) => x.id === a.id); return !!f?.actuates && (f.actuates === b.id || c.boardBodies.some((bb) => bb.id === b.id)); });
   for (const f of state.panelFeatures) {
     const issues = placementIssues(f, state.panelFeatures, state.cutouts, L, e.wall, e.upperT, e.lowerT);
     for (const i of issues) c.push({ ruleId: 'R18', rule: '狀態燈／按鈕面板位置', status: 'WARNING', objA: f.name, objB: i.other ?? FACE_ZH[f.face], type: i.message, interference: null, required: null, actual: null, fix: '調整位置（可在 3D 中拖曳或用屬性面板的微調按鈕）', focus: null, objectIds: [f.id] });
@@ -325,6 +332,102 @@ function ruleAntenna(c: Ctx) {
     if (!hits.length && !blocked.length && wantRp === isRp) c.push({ ...base, status: 'PASS', objB: '外殼／桌面／周邊物件', type: '目前角度與 0–90° 折疊範圍皆無干涉', interference: null, actual: null, fix: '', objectIds: [a.id] });
   }
 }
+function ruleProduct(c: Ctx) {
+  const { state, assembly: A, layout: L } = c.inp;
+  const P = L.product, prod = state.product;
+  if (!P) return;
+  const R = 'R21', e = state.enclosure;
+  const info = (rule: string, status: DrcStatus, objA: string, type: string, fix = '', objectIds: string[] = [], extra: Partial<DrcResult> = {}) =>
+    c.push({ ruleId: R, rule, status, objA, objB: PRODUCT_LABEL[P.type], type, interference: null, required: null, actual: null, fix, focus: null, objectIds, ...extra });
+  if (P.type === 'phone') {
+    const ph = prod.phone;
+    const bump = ph.features.cameraBump && bumpRect(A, ph) ? ph.bumpH : 0;
+    info('整機尺寸', 'PASS', '機身', `${L.length.toFixed(1)} × ${L.width.toFixed(1)} × ${L.height.toFixed(2)} mm${bump ? `（相機凸台另加 ${bump} mm）` : ''}`);
+    if (P.battery) {
+      const b = P.battery;
+      const body = { id: 'battery', name: '電池', shape: { kind: 'obb' as const, cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, l: b.maxX - b.minX, w: b.maxY - b.minY, angleDeg: 0 }, z0: b.minZ, z1: b.maxZ };
+      c.pairCheck(R, '電池與元件／機構件', [body], [...c.partBodies, ...c.standoffBodies, ...c.boardBodies], 0.3, '調整電池尺寸或改為手動尺寸');
+      if (P.subFpc) info('主板－小板 FPC', P.subFpc.length > 90 ? 'WARNING' : 'PASS', '主板－小板 FPC', `從小板「${P.subFpc.connector}」接到主板${P.subFpc.mainConnector ? `「${P.subFpc.mainConnector}」` : '板邊（主板未偵測到 BTB／FPC 連接器）'}，路徑長約 ${P.subFpc.length.toFixed(1)} mm（寬 ${P.subFpc.width.toFixed(1)} mm，${P.subFpc.under ? '兩端連接器都在背面，走電池下方（電池墊高 0.4 mm）' : '走電池上方'}）${P.subFpc.length > 90 ? '：偏長，訊號完整性與阻抗需特別注意' : ''}`, P.subFpc.mainConnector ? '' : '在主板加上連接小板的 BTB／FPC 連接器', [P.subFpc.connectorId]);
+      if (P.fpc) info('電池 FPC', P.fpc.length > 40 ? 'WARNING' : 'PASS', '電池 FPC', `接到「${P.fpc.connector}」，路徑長約 ${P.fpc.length.toFixed(1)} mm（寬 ${P.fpc.width.toFixed(1)} mm）${P.fpc.length > 40 ? '：偏長，壓降與組裝摺疊較困難' : ''}`, P.fpc.length > 40 ? '把電池接頭移近電池，或調整電池位置' : '', [P.fpc.connectorId]);
+      else info('電池 FPC', 'NOT VERIFIED', '電池 FPC', '未偵測到電池接頭（名稱或類型含「電池」／Battery），無法繪出 FPC', '在 STRATUM 為電池 BTB 接頭命名');
+    }
+    if (ph.features.antennaBreaks) {
+      if (ph.frameMaterial === 'plastic') info('天線斷點', 'NOT VERIFIED', '中框', '塑膠中框通常不需要斷點（天線多為 LDS／FPC），斷點只會切開外殼', '關閉「天線斷點」或改用金屬中框');
+      if (!ph.antennaContacts.length) info('天線斷點', 'NOT VERIFIED', '天線饋點', '沒有指定天線彈片／Pogo 饋點，無法自動定位斷點', '在產品視窗勾選天線饋點元件');
+      const open = [...state.cutouts.map((x) => ({ name: x.name, face: x.face, u: x.cu, hw: (x.shape === 'circle' ? x.diameter / 2 : x.width / 2) + x.tolerance })),
+        ...state.panelFeatures.map((f) => ({ name: f.name, face: f.face, u: f.cu, hw: (f.size / 2) + f.clearance }))];
+      for (const b of ph.breaks) {
+        const name = `斷點（${FACE_ZH[b.face]} ${b.u.toFixed(1)}）`;
+        if (b.width < 0.8) info('天線斷點寬度', 'WARNING', name, `斷點寬度 ${b.width} mm 偏窄（典型 1.0–1.5 mm），寄生電容會使頻率偏移`, '加寬到 1.0 mm 以上', [], { required: 0.8, actual: b.width });
+        for (const o of open) if (o.face === b.face && Math.abs(o.u - b.u) < o.hw + b.width / 2 + 1.5) info('天線斷點與開孔', 'WARNING', name, `與「${o.name}」太近，會削弱中框結構並影響天線`, '移開斷點或開孔');
+        const ou = b.face === 'front' || b.face === 'rear' ? [L.outer.minX, L.outer.maxX] : [L.outer.minY, L.outer.maxY];
+        if (b.u - b.width / 2 < ou[0] + L.outerRadius || b.u + b.width / 2 > ou[1] - L.outerRadius) info('天線斷點位置', 'WARNING', name, '斷點落在圓角上，加工與注塑填充較困難', '移到直線段');
+      }
+      for (const id of ph.antennaContacts) {
+        const p = A.parts.find((q) => q.placementId === id);
+        if (!p) { info('天線饋點', 'NOT VERIFIED', id, '找不到此饋點元件'); continue; }
+        const i = L.inner;
+        const g: [SideFace4, number][] = [['left', p.aabb.minX - i.minX], ['right', i.maxX - p.aabb.maxX], ['front', p.aabb.minY - i.minY], ['rear', i.maxY - p.aabb.maxY]];
+        const [face, gap] = g.reduce((x, y) => (y[1] < x[1] ? y : x));
+        const u = face === 'front' || face === 'rear' ? p.cx : p.cy;
+        const focus = { ...p.aabb, minZ: p.z0, maxZ: p.z1 };
+        let warned = false;
+        if (gap > 2) { warned = true; info('天線饋點與中框', 'WARNING', p.def.name, `彈片距${FACE_ZH[face]}中框內壁 ${gap.toFixed(2)} mm，可能接觸不到（典型壓縮行程 0.3–1.0 mm）`, '把饋點移近板邊，或在中框加內凸接觸點', [p.placementId], { actual: r3(gap), required: 2, focus }); }
+        const near = ph.breaks.filter((b) => b.face === face).map((b) => Math.abs(b.u - u) - b.width / 2);
+        if (!near.length) info('天線饋點與斷點', 'WARNING', p.def.name, `饋點所在的${FACE_ZH[face]}中框沒有斷點，天線段會直接接地`, '重新產生自動斷點，或手動加斷點', [p.placementId], { focus });
+        else if (Math.min(...near) < 2) info('天線饋點與斷點', 'WARNING', p.def.name, `饋點距斷點僅 ${Math.min(...near).toFixed(2)} mm`, '斷點與饋點保持 ≥ 2 mm', [p.placementId], { actual: r3(Math.min(...near)), required: 2, focus });
+        else if (!warned) info('天線饋點', 'PASS', p.def.name, `接觸${FACE_ZH[face]}中框（間距 ${gap.toFixed(2)} mm），最近斷點 ${Math.min(...near).toFixed(1)} mm`, '', [p.placementId]);
+      }
+    }
+    if (ph.features.cameraBump) for (const cm of rearCameras(A, ph)) {
+      const room = cm.z0 - (L.outer.minZ - ph.bumpH + 0.6);
+      info('相機凸台', room < -EPS ? 'FAIL' : 'PASS', cm.def.name, room < -EPS ? `模組超出凸台 ${(-room).toFixed(2)} mm` : `模組在凸台內（剩餘 ${room.toFixed(2)} mm）`, room < -EPS ? '加高相機凸台' : '', [cm.placementId], { actual: r3(room), required: 0 });
+    }
+    if (c.inp.build?.phone) {
+      const segs = c.inp.build.phone.segments;
+      const ants = segs.filter((x) => x.antenna);
+      info('中框天線段', ants.length ? 'PASS' : ph.features.antennaBreaks && ph.antennaContacts.length ? 'WARNING' : 'NOT VERIFIED', '中框', `中框被斷點分成 ${segs.length} 段，其中 ${ants.length} 段有饋點：${ants.map((x) => `${x.length.toFixed(0)} mm（λ/4 粗估 ${(75000 / Math.max(1, x.length)).toFixed(0)} MHz）`).join('、') || '無'}`, ants.length ? '' : '確認斷點有完全切斷中框，且饋點靠近中框');
+      for (const x of segs) if (x.feeds.length > 1) {
+        const ps = x.feeds.map((id) => A.parts.find((p) => p.placementId === id)).filter((p): p is NonNullable<typeof p> => !!p);
+        let span = 0;
+        for (const p of ps) for (const q of ps) span = Math.max(span, Math.hypot(p.cx - q.cx, p.cy - q.cy));
+        if (span <= 10) info('中框天線段', 'PASS', '中框', `同一段上有 ${ps.length} 個彈片、間距 ${span.toFixed(1)} mm，視為同一支天線的饋點＋接地點`, '', x.feeds);
+        else info('中框天線段', 'WARNING', '中框', `同一段中框上有 ${ps.length} 個彈片、相距 ${span.toFixed(1)} mm，若屬不同天線會互相耦合`, '在彈片之間加斷點', x.feeds);
+      }
+    }
+    if (ph.features.receiverGrille) {
+      const gs = receiverGrilles(A, ph);
+      if (!gs.length) info('聽筒網孔', 'NOT VERIFIED', '聽筒網孔', '沒有找到正面的聽筒（名稱含 Receiver／聽筒）', '確認聽筒在 PCB 正面');
+      for (const g of gs) {
+        const open = g.holes.length * Math.PI * (ph.grille.holeD / 2) ** 2;
+        const area = (g.part.aabb.maxX - g.part.aabb.minX) * (g.part.aabb.maxY - g.part.aabb.minY);
+        info('聽筒網孔', 'PASS', g.part.def.name, `前蓋玻璃橫排 ${g.holes.length} 孔 Ø${ph.grille.holeD} mm（孔距 ${ph.grille.pitch} mm），開孔面積 ${open.toFixed(1)} mm²（聽筒面積的 ${((open / area) * 100).toFixed(0)}%）`, '', [g.part.placementId]);
+      }
+    }
+    const cams = Object.entries(ph.cameraFacing).filter(([, f]) => f !== 'none');
+    if (cams.length) info('相機', 'NOT VERIFIED', `${cams.length} 個相機模組`, '鏡頭開孔與凸台依 JSON 外形推估（開孔 ≈ 模組短邊 70%），請依模組 datasheet 確認視角與鏡片尺寸');
+    info('產品樣板', 'NOT VERIFIED', '手機', '概念設計：卡扣、肋位、背膠、防水結構與玻璃／中框公差未納入');
+  } else if (P.type === 'watch') {
+    const w = prod.watch;
+    if (w.sensorWindow && !w.sensorPart) info('感測器窗', 'NOT VERIFIED', '背蓋感測器窗', '未指定心率／血氧感測器，窗口放在錶殼中心', '在產品設定選擇感測器元件');
+    if (P.display && (P.display.maxX - P.display.minX > L.inner.maxX - L.inner.minX + EPS)) info('顯示窗', 'WARNING', '顯示窗', '顯示窗大於錶殼內腔，邊框會被切穿', '縮小顯示窗尺寸');
+    info('錶耳', 'PASS', '錶耳', w.lugs ? `錶帶寬度 ${w.lugWidth} mm（彈簧棒孔 Ø1.1）` : '未加錶耳');
+  } else if (P.type === 'tws-bud') {
+    const o = L.outer;
+    const Rr = Math.max(1, Math.min(o.maxX - o.minX, o.maxY - o.minY, o.maxZ - o.minZ) / 2 - 0.01), ri = Math.max(0.5, Rr - e.wall);
+    const c0 = [o.minX + Rr, o.minY + Rr, o.minZ + Rr], c1 = [o.maxX - Rr, o.maxY - Rr, o.maxZ - Rr];
+    const out = (x: number, y: number, z: number) => Math.hypot(Math.max(c0[0] - x, 0, x - c1[0]), Math.max(c0[1] - y, 0, y - c1[1]), Math.max(c0[2] - z, 0, z - c1[2])) - ri;
+    let worst = -Infinity, who = '';
+    const check = (name: string, b: { minX: number; maxX: number; minY: number; maxY: number }, z0: number, z1: number) => {
+      for (const x of [b.minX, b.maxX]) for (const y of [b.minY, b.maxY]) for (const z of [z0, z1]) { const d = out(x, y, z); if (d > worst) { worst = d; who = name; } }
+    };
+    for (const p of A.parts) check(p.def.name, p.aabb, p.z0, p.z1);
+    for (const b of A.boards) check(b.cfg.name, b.rect, b.z0, b.z1);
+    info('耳機內腔', worst > 0.05 ? 'FAIL' : 'PASS', who || '元件', worst > 0.05 ? `「${who}」的角落超出圓弧內腔 ${worst.toFixed(2)} mm` : '所有元件都在圓弧內腔內', worst > 0.05 ? '加大淨空，或把高元件移到中央' : '', [], { actual: r3(-worst) });
+    info('產品樣板', 'NOT VERIFIED', 'TWS 耳機', '概念外型：未依人耳資料調整，不保證配戴舒適度與密合度');
+  }
+}
+
 const SEG_ZH = { nut: '天線螺帽', sleeve: '天線底座', body: '天線本體' } as const;
 
 function padBodies(c: Ctx): Body[] {
@@ -366,6 +469,16 @@ function ruleKeepOuts(c: Ctx) {
   }
 }
 
+/** A shield can covering a part on the same side is not an overlap. */
+function shieldContains(A: AssemblyModel, a: string, b: string) {
+  const pa = A.parts.find((p) => p.placementId === a), pbp = A.parts.find((p) => p.placementId === b);
+  if (!pa || !pbp || pa.side !== pbp.side) return false;
+  const isShield = (p: PartInstance) => /SHIELD|屏蔽/i.test(`${p.def.type} ${p.def.name} ${p.def.spec ?? ''}`);
+  const [s, o] = isShield(pa) ? [pa, pbp] : isShield(pbp) ? [pbp, pa] : [null, null];
+  if (!s || !o || isShield(o)) return false;
+  return o.height <= s.height + 1e-6;
+}
+
 function ruleMisc(c: Ctx) {
   const { state, assembly: A, layout: L, build } = c.inp;
   const e = state.enclosure, rules = state.collisionRules, inner = L.inner;
@@ -377,6 +490,7 @@ function ruleMisc(c: Ctx) {
     const pb = c.partBodies;
     for (let i = 0; i < pb.length; i++) for (let j = i + 1; j < pb.length; j++) {
       if (!aabbOverlap(pb[i], pb[j])) continue;
+      if (shieldContains(A, pb[i].id, pb[j].id)) continue;
       const cl = clearance(pb[i], pb[j]);
       if (cl < -EPS) { issues++; c.push({ ruleId: 'R12', rule: '元件與元件（原始 Placement）', status: 'WARNING', objA: pb[i].name, objB: pb[j].name, type: '原始 Placement 中互相重疊', interference: r3(-cl), required: 0, actual: r3(cl), fix: '請在原始 Placement 工具中修正；ME Studio 不會移動電子元件', focus: unionBox([bodyBox(pb[i]), bodyBox(pb[j])]), objectIds: [pb[i].id, pb[j].id] }); }
     }

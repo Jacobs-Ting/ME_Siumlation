@@ -28,6 +28,12 @@ export interface ComponentDef {
   screwSize: string | null;
   holeDiameter: number | null;
   padDiameter: number | null;
+  /** free-text package spec + connector variant from STRATUM (packageSpec, connectorVariant) */
+  spec?: string;
+  /** board cutout corner radius (STRATUM "Cutout" components) */
+  cutoutRadius?: number | null;
+  /** gap between a through-board module and its board hole (mm) */
+  cutoutGap?: number | null;
 }
 
 export interface SourcePlacement {
@@ -47,12 +53,14 @@ export type PackageClass =
 
 export type ConnectorKind =
   | 'SMA' | 'RP-SMA' | 'USB-C' | 'USB-A' | 'Micro-USB' | 'RJ45' | 'HDMI' | 'DC-Jack' | 'D-Sub'
-  | 'B2B' | 'Generic';
+  | 'B2B' | 'IPEX' | 'Generic';
 
 export interface Rect2 { minX: number; maxX: number; minY: number; maxY: number }
 
 /** Normalized electronic part instance (one per placement). */
 export interface PartInstance {
+  /** board-cutout copy generated for a through-board module: placementId of that module */
+  throughOf?: string;
   placementId: string;
   componentId: string;
   def: ComponentDef;
@@ -99,17 +107,30 @@ export interface SourceZone {
 
 export type KeepOutKind = 'general' | 'thermal' | 'connector' | 'antenna' | 'screw' | 'custom';
 
+/** Board outline in world mm (origin = board bottom-left corner, Y up). Optional in the source JSON. */
+export type BoardOutline =
+  | { kind: 'rect' }
+  | { kind: 'roundrect'; r: number }
+  | { kind: 'circle'; cx: number; cy: number; r: number }
+  | { kind: 'polygon'; pts: [number, number][] };
+
 export interface NormalizedBoard {
   width: number;
   height: number;
   thickness: number;
   unit: 'mm';
+  /** from board.outline / board.shape (optional STRATUM extension); null = plain rectangle */
+  outline?: BoardOutline | null;
+  /** from productType / project.productType (optional STRATUM extension) */
+  productHint?: string | null;
 }
 
 export interface NormalizedPcb {
   board: NormalizedBoard;
   parts: PartInstance[];
   holes: MountingHole[];
+  /** through-board cutouts (STRATUM components of type "Cutout"); not electronic parts */
+  boardCutouts?: PartInstance[];
   zones: SourceZone[];
   unplacedComponentIds: string[];
   warnings: string[];
@@ -152,6 +173,10 @@ export interface PcbAssemblyConfig {
   orientation: 'horizontal' | 'vertical';
   boardColor: string;
   visible: boolean;
+  /** main board or a sub-board (e.g. phone USB 小板) */
+  role?: 'main' | 'sub';
+  /** sub-board placed automatically by the product template */
+  autoPlace?: boolean;
 }
 
 export interface EnclosureParams {
@@ -271,7 +296,78 @@ export interface PanelFeature {
   color: string;
   lit: boolean;
   label: string;
+  /** placementId of the switch this key / crown presses (not an interference) */
+  actuates?: string;
   locked: boolean;
+}
+
+export type ProductType = 'box' | 'phone' | 'watch' | 'tws-bud' | 'tws-case';
+export type SideFace4 = 'front' | 'rear' | 'left' | 'right';
+
+export interface PhoneParams {
+  /** display diagonal (inch) and aspect (long / short) */
+  /** true: body fits PCB + battery and the display fills the glass; false: body sized from displayInch / aspect */
+  displayAuto: boolean;
+  displayInch: number;
+  aspect: number;
+  /** glass margin around the active area, each side */
+  bezel: number;
+  /** display module (panel + touch) thickness under the cover glass */
+  displayModuleT: number;
+  frameMaterial: 'aluminum' | 'plastic';
+  /** back cover: glass (default), metal (same as the frame) or plastic; color '' = default for that material */
+  back: { material: 'glass' | 'metal' | 'plastic'; color: string };
+  battery: { enabled: boolean; auto: boolean; l: number; w: number; h: number; place: 'auto' | 'end' | 'side' };
+  features: { antennaBreaks: boolean; cameraBump: boolean; frontCamera: boolean; sideKeys: boolean; bottomPorts: boolean; simTray: boolean; pogoExposed: boolean; receiverGrille: boolean };
+  /** earpiece (聽筒) mesh holes in the cover glass */
+  grille: { holeD: number; pitch: number; count: number };
+  breakWidth: number;
+  /** auto breaks: distance from each antenna feed to the breaks on both sides */
+  breakOffset: number;
+  bumpH: number;
+  bumpMargin: number;
+  /** placementId → which way the camera looks */
+  cameraFacing: Record<string, 'front' | 'rear' | 'none'>;
+  /** placementIds used as antenna feed contacts (spring fingers / pogo) */
+  antennaContacts: string[];
+  /** pogo placementIds exposed through the back cover */
+  exposedPogo: string[];
+  breaks: { id: string; face: SideFace4; u: number; width: number; auto: boolean }[];
+}
+
+export interface WatchParams {
+  shape: 'round' | 'square';
+  /** display window diameter / size; 0 = auto */
+  displaySize: number;
+  displayModuleT: number;
+  lugs: boolean;
+  lugWidth: number;
+  sensorWindow: boolean;
+  sensorD: number;
+  /** placementId of the PPG / HR sensor (null = case centre) */
+  sensorPart: string | null;
+  crown: boolean;
+  bezelDrop: number;
+}
+
+export interface TwsParams {
+  nozzle: boolean;
+  nozzleD: number;
+  nozzleL: number;
+  nozzleTilt: number;
+  /** case: lid split position as fraction of height */
+  lidRatio: number;
+  hinge: boolean;
+}
+
+export interface ProductState {
+  type: ProductType;
+  /** user has answered the detection dialog for this project */
+  confirmed: boolean;
+  detected: { type: ProductType; confidence: number } | null;
+  phone: PhoneParams;
+  watch: WatchParams;
+  tws: TwsParams;
 }
 
 export type AntennaPlug = 'sma' | 'rp-sma';
@@ -421,6 +517,8 @@ export interface ViewSettings {
   showAxes: boolean;
   showBBox: boolean;
   showKeepOuts: boolean;
+  /** phone: highlight antenna segments of the mid-frame (gold + ANT labels) */
+  showAntennaSegments: boolean;
   camera: 'perspective' | 'orthographic';
 }
 
@@ -447,6 +545,7 @@ export interface MEProjectState {
   panelFeatures: PanelFeature[];
   texts: EnclosureText[];
   antennas: Antenna[];
+  product: ProductState;
   /** per-connector mating settings (threaded barrel through the wall); keyed by placementId */
   connectorMating: Record<string, { face: 'auto' | 'front' | 'rear' | 'left' | 'right'; diameter: number; protrusion: number; axisZ: number | null }>;
   heatsinks: Heatsink[];

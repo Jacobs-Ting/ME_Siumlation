@@ -3,7 +3,7 @@ import { badge, button, checkField, download, h, section, toast } from './dom';
 import { toPlainMesh, type PlainMesh } from '../engines/GeometryEngine';
 import { mergeMeshes, printOrient, toBinarySTL, validateMesh, type MeshValidation } from '../engines/ExportEngine';
 
-const choice: Record<string, boolean> = { Upper_Cover: true, Lower_Cover: true, PCB_Standoff: false, Heatsink: false, Mechanical_Assembly: false };
+const choice: Record<string, boolean> = { Upper_Cover: true, Lower_Cover: true, Mid_Frame: false, Back_Cover: false, PCB_Standoff: false, Heatsink: false, Mechanical_Assembly: false };
 let orientForPrint = false;
 let lastReport: { name: string; v: MeshValidation }[] = [];
 let imgFormat: 'png' | 'jpg' | 'png-transparent' = 'png';
@@ -16,6 +16,8 @@ function meshes(app: App): Record<string, { mesh: PlainMesh; status: string; ok:
   return {
     Upper_Cover: upper ? { mesh: orientForPrint ? printOrient(upper, true) : upper, status: b.upper!.status(), ok: b.reports.upper.ok } : null,
     Lower_Cover: lower ? { mesh: orientForPrint ? printOrient(lower, false) : lower, status: b.lower!.status(), ok: b.reports.lower.ok } : null,
+    Mid_Frame: b.phone ? { mesh: toPlainMesh(b.phone.frame), status: b.phone.frame.status(), ok: b.reports.frame?.ok ?? false } : null,
+    Back_Cover: b.phone ? { mesh: toPlainMesh(b.phone.back), status: b.phone.back.status(), ok: b.reports.back?.ok ?? false } : null,
     PCB_Standoff: b.standoffsOnly ? { mesh: toPlainMesh(b.standoffsOnly), status: b.standoffsOnly.status(), ok: b.reports.standoffs?.ok ?? false } : null,
     Heatsink: hs.length ? { mesh: mergeMeshes(hs), status: 'NoError', ok: true } : null,
     Mechanical_Assembly: upper && lower ? { mesh: mergeMeshes([upper, lower, ...hs]), status: 'NoError', ok: b.reports.upper.ok && b.reports.lower.ok } : null,
@@ -48,7 +50,8 @@ export function exportTab(app: App): HTMLElement {
   const kind = (st: string) => (st === 'PASS' ? 'pass' : st === 'FAIL' ? 'fail' : st === 'WARNING' ? 'warn' : 'nv') as 'pass';
   return h('div', {},
     section('STL 匯出',
-      ...Object.keys(choice).map((k) => checkField(`${k}.stl`, choice[k], (v) => { choice[k] = v; app.renderAll(); }, { disabled: k === 'Heatsink' && !s.heatsinks.some((x) => x.enabled) })),
+      ...Object.keys(choice).map((k) => checkField(`${k}.stl`, choice[k], (v) => { choice[k] = v; app.renderAll(); }, { disabled: (k === 'Heatsink' && !s.heatsinks.some((x) => x.enabled)) || ((k === 'Mid_Frame' || k === 'Back_Cover') && !app.build?.phone) })),
+      app.build?.phone ? h('p', { class: 'note' }, '手機樣板：Upper_Cover = 前蓋玻璃；Lower_Cover = 中框＋背蓋；Mid_Frame = 中框（被天線斷點切成數段，斷點處需另外以 NMT 塑膠填充）；Back_Cover = 背蓋（含相機凸台與螺絲柱）。') : null,
       checkField('調整為列印方向（上蓋翻轉，上下蓋皆貼齊 Z = 0）', orientForPrint, (v) => { orientForPrint = v; app.renderAll(); }),
       h('p', { class: 'note' }, '匯出的是 CSG 核心產生的組裝狀態幾何（非爆炸圖），爆炸圖與剖面圖不會影響匯出結果。單位為 mm；STL 不含單位資訊，請在切片軟體中設定為 mm。PCB_Standoff.stl 為單獨的螺絲柱，Lower_Cover 中已包含螺絲柱。'),
       h('div', { class: 'btn-row' }, button('驗證', () => run(false), { kind: 'ghost' }), button('驗證並匯出 STL', () => run(true), { kind: 'primary' })),
