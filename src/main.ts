@@ -19,6 +19,7 @@ async function boot() {
     return;
   }
   bootEl.remove();
+  document.getElementById('boot-hint')?.remove();
   setTextRasterizer(canvasRasterizer);
   const app = new App({ toolbar: $('toolbar'), tabs: $('tabs'), explorer: $('explorer'), right: $('right'), status: $('status'), viewport: $('viewport'), viewbar: $('viewbar'), tooltip: $('tooltip'), welcome: $('welcome') });
   await app.start();
