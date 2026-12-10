@@ -66,6 +66,8 @@ export function importPlacementObject(rawIn: unknown, fileName: string, base?: M
   const state = emptyState(info.projectName);
   if (base) { state.enclosure = deepClone(base.enclosure); state.materials = deepClone(base.materials); state.viewSettings = deepClone(base.viewSettings); state.collisionRules = deepClone(base.collisionRules); state.coordinateConvention = deepClone(base.coordinateConvention); }
   const src: ImportedSource = { fileName, importedAt: new Date().toISOString(), raw, projectName: info.projectName, sourceVersion: info.version };
+  // ODB++ is converted to exactly the default (STRATUM) convention, so it must not be read with a user-changed one
+  if (isObj(raw) && isObj(raw.project) && raw.project.sourceFormat === 'ODB++') state.coordinateConvention = { ...DEFAULT_CONVENTION, confirmed: true };
   const pcb = normalizePlacement(raw, state.coordinateConvention);
   if (pcb.errors.length) return { state: base ?? emptyState(), pcbs: [], errors: pcb.errors, warnings: pcb.warnings };
   state.sources = [src];

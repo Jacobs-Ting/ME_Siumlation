@@ -16,7 +16,7 @@ export function renderWelcome(app: App, el: HTMLElement) {
     h('p', { class: 'lead' }, '讓電子電路板自動生成適合自己的機構外殼。'),
     h('p', { class: 'muted' }, '匯入 3D Placement JSON（Version 3），即可重建 PCB、自動生成上下外殼、PCB 螺絲柱與連接器開孔，執行機構干涉檢查並匯出 STL。所有運算都在此瀏覽器本機完成，不會上傳任何資料。'),
     h('div', { class: 'welcome-actions' },
-      button('匯入 Placement JSON…', () => importPlacementFile(app), { kind: 'primary' }),
+      button('匯入 Placement JSON／ODB++…', () => importPlacementFile(app), { kind: 'primary' }),
       button('開啟 ME 專案…', () => openProjectFile(app)),
       button('載入合成範例', async () => {
         try { app.loadPlacement(sampleText, 'placement-v3-sample.json'); }
@@ -29,6 +29,6 @@ export function renderWelcome(app: App, el: HTMLElement) {
       button('智慧手錶', () => app.loadPlacement(watchText, 'placement-v3-watch-sample.json'), { kind: 'ghost' }),
       button('TWS 耳機', () => app.loadPlacement(twsText, 'placement-v3-tws-sample.json'), { kind: 'ghost' })),
     rec ? h('div', { class: 'autosave' }, `發現自動存檔的專案：「${rec.name}」（${new Date(rec.savedAt).toLocaleString('zh-TW')}） `, button('還原', () => app.restoreAutosave(), { kind: 'primary' })) : null,
-    h('div', { class: 'drop-hint muted' }, '提示：也可以直接把 .json／.me.json 檔案拖曳到此視窗。'),
+    h('div', { class: 'drop-hint muted' }, '提示：也可以直接把 .json／.me.json，或 ODB++ 壓縮檔（.zip／.tgz）拖曳到此視窗。ODB++ 只在本機瀏覽器解析，不會上傳。'),
   ));
 }

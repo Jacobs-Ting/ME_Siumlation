@@ -43,6 +43,8 @@ export function parseComponent(c: Record<string, unknown>, problems: string[]): 
     spec: `${str(c.packageSpec)} ${str(c.connectorVariant)}`.trim().slice(0, 200),
     cutoutRadius: parseNum(c.cutoutRadius),
     cutoutGap: gapField(c),
+    heightEstimated: str(c.heightSource) === 'estimated',
+    refDes: str(c.refDes).slice(0, 40) || undefined,
     holeDiameter: dim(c.holeDiameter, `${name}.holeDiameter`, p),
     padDiameter: dim(c.padDiameter, `${name}.padDiameter`, p),
   };
@@ -216,6 +218,7 @@ export function normalizePlacement(raw: unknown, conv: CoordinateConvention): No
     }
     let h = def.icThickness;
     if (h === null) { h = 1; pw2.push('缺少 icThickness，暫定為 1 mm'); }
+    else if (def.heightEstimated) pw2.push(`高度 ${h.toFixed(2)} mm 為依封裝推估（來源未提供），未驗證`);
     const boxW = src.width ?? L, boxH = src.height ?? W;
     const f = placeInWorld(src.x, src.y, rotation, boxW, boxH, side, board.width, board.height, conv);
     const pkg = classifyPackage(def);

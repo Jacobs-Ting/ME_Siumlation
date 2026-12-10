@@ -24,7 +24,7 @@ export function pcbTab(app: App): HTMLElement {
     section(`電路板（${s.pcbAssemblies.length}）`,
       h('table', { class: 'grid-table' }, h('tr', {}, h('th', {}, '名稱'), h('th', {}, '角色'), h('th', {}, '尺寸'), h('th', {}, '來源')),
         ...s.pcbAssemblies.map((a) => { const p = app.pcbs[a.sourceIndex]; return h('tr', { class: `click ${app.selected === a.id ? 'sel' : ''}`, onclick: () => app.select(a.id, { focus: true }) }, h('td', {}, a.name), h('td', {}, a.role === 'sub' ? (a.autoPlace ? '小板（自動擺放）' : '小板') : '主板'), h('td', {}, p ? `${p.board.width}×${p.board.height}` : '—'), h('td', {}, s.sources[a.sourceIndex]?.fileName ?? '—')); })),
-      h('div', { class: 'btn-row' }, button('＋ 加入小板（Placement JSON）…', () => importSubBoardFile(app), { kind: 'primary', title: '例如手機的 USB 小板；原始 JSON 不會被修改' })),
+      h('div', { class: 'btn-row' }, button('＋ 加入小板（Placement JSON／ODB++）…', () => importSubBoardFile(app), { kind: 'primary', title: '例如手機的 USB 小板；原始 JSON 不會被修改' })),
       h('p', { class: 'note' }, s.product.type === 'phone' ? '手機樣板會把小板自動放在機身底端（電池下方），並轉向讓 USB 朝向底框，主板與小板之間以 FPC 連接。可在小板屬性改成手動擺放。' : '小板預設放在原點，請在小板屬性設定位置與旋轉。')),
     section('來源資料',
       kv([['檔案', src.fileName], ['專案', src.projectName], ['來源版本', src.sourceVersion ?? '未知'], ['匯入時間', new Date(src.importedAt || Date.now()).toLocaleString('zh-TW')], ['原始 JSON', badge('唯讀，原封不動內嵌', 'lock')]])),

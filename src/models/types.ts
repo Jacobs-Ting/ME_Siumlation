@@ -34,6 +34,10 @@ export interface ComponentDef {
   cutoutRadius?: number | null;
   /** gap between a through-board module and its board hole (mm) */
   cutoutGap?: number | null;
+  /** height not given by the source (ODB++ without .comp_height): estimated from the package */
+  heightEstimated?: boolean;
+  /** reference designator (ODB++ / EDA source) */
+  refDes?: string;
 }
 
 export interface SourcePlacement {

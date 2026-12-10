@@ -1,21 +1,42 @@
 import type { App, TabName } from '../app/App';
 import type { DisplayMode } from '../models/types';
-import { button, clear, h, pickFile } from './dom';
+import { button, clear, h, pickFile, toast } from './dom';
+import { isOdbArchiveName, parseOdbArchive } from '../adapters/OdbAdapter';
 
 const TABS: [TabName, string][] = [['pcb', 'PCB'], ['enclosure', '外殼'], ['standoff', '螺絲柱'], ['cutout', '開孔'], ['thermal', '散熱'], ['drc', 'DRC 檢查'], ['export', '匯出']];
 
+export const PLACEMENT_ACCEPT = '.json,application/json,.zip,.tgz,.gz,.tar';
+
+/**
+ * Read a placement source: STRATUM JSON as text, or an ODB++ job archive (.zip/.tgz/.tar) converted in the
+ * browser to the same placement format. Returns null (after a toast) when unusable.
+ */
+export async function readPlacementSource(f: File): Promise<{ text: string; note: string; warnings: string[] } | null> {
+  if (isOdbArchiveName(f.name)) {
+    if (f.size > 400 * 1024 * 1024) { toast('ODB++ 壓縮檔超過 400 MB', 'error'); return null; }
+    toast(`正在解析 ODB++：${f.name}…`, 'info', 2500);
+    await new Promise((r) => setTimeout(r, 30));
+    const r = parseOdbArchive(new Uint8Array(await f.arrayBuffer()), f.name);
+    if (!r.ok || !r.raw) { toast(`ODB++ 匯入失敗：${r.errors.slice(0, 3).join('；')}`, 'error', 8000); return null; }
+    const s = r.stats!;
+    return { text: JSON.stringify(r.raw), warnings: r.warnings, note: `ODB++（step「${s.step}」）：正面 ${s.top}、背面 ${s.bottom} 顆，鎖孔 ${s.holes}，高度來自 ODB++ ${s.heightsFromOdb} 顆、推估 ${s.heightsEstimated} 顆` };
+  }
+  if (f.size > 50 * 1024 * 1024) { toast('檔案過大', 'error'); return null; }
+  return { text: await f.text(), note: '', warnings: [] };
+}
+
 export async function importPlacementFile(app: App) {
-  const f = await pickFile('.json,application/json');
+  const f = await pickFile(PLACEMENT_ACCEPT);
   if (!f) return;
-  if (f.size > 50 * 1024 * 1024) { alert('檔案過大'); return; }
-  app.loadPlacement(await f.text(), f.name);
+  const r = await readPlacementSource(f);
+  if (r) app.loadPlacement(r.text, f.name, r);
 }
 
 export async function importSubBoardFile(app: App) {
-  const f = await pickFile('.json,application/json');
+  const f = await pickFile(PLACEMENT_ACCEPT);
   if (!f) return;
-  if (f.size > 50 * 1024 * 1024) { alert('檔案過大'); return; }
-  app.addSubBoard(await f.text(), f.name);
+  const r = await readPlacementSource(f);
+  if (r) app.addSubBoard(r.text, f.name);
 }
 
 export async function openProjectFile(app: App) {
@@ -34,7 +55,7 @@ export function renderToolbar(app: App, bar: HTMLElement, tabs: HTMLElement) {
     h('div', { class: 'actions' },
       button('新建', () => app.newProject(), { kind: 'ghost' }),
       button('開啟', () => openProjectFile(app), { kind: 'ghost', title: '開啟 ME Studio 專案（.me.json）' }),
-      button('匯入 Placement JSON', () => importPlacementFile(app), { kind: 'primary', title: '匯入 3D Placement（Version 3）JSON，原始檔案不會被修改' }),
+      button('匯入 Placement／ODB++', () => importPlacementFile(app), { kind: 'primary', title: '匯入 STRATUM Placement（Version 3）JSON，或 Allegro 等匯出的 ODB++ 壓縮檔（.zip／.tgz）；只在瀏覽器內解析，原始檔案不會被修改' }),
       button('儲存', () => app.saveProject(false), { disabled: !has, title: 'Ctrl+S' }),
       button('另存新檔', () => app.saveProject(true), { disabled: !has, kind: 'ghost' }),
       button('複製專案', () => app.duplicateProject(), { disabled: !has, kind: 'ghost' }),

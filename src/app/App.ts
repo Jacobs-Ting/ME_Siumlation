@@ -90,12 +90,13 @@ export class App {
     this.renderAll();
   }
 
-  loadPlacement(text: string, fileName: string) {
+  loadPlacement(text: string, fileName: string, extra?: { note: string; warnings: string[] }) {
     const r = importPlacementText(text, fileName, this.hasProject ? this.state : undefined);
     if (r.errors.length) { toast(`匯入失敗：${r.errors.slice(0, 3).join('；')}`, 'error', 8000); return false; }
     this.replaceState(r.state, r.pcbs);
-    this.importWarnings = r.warnings;
-    toast(`已匯入 ${fileName}：${r.pcbs[0].parts.length} 個元件、${r.pcbs[0].holes.length} 個固定孔${r.warnings.length ? `，${r.warnings.length} 則警告` : ''}`, 'ok');
+    this.importWarnings = [...(extra?.warnings ?? []), ...r.warnings];
+    const nw = this.importWarnings.length;
+    toast(extra?.note ? `已匯入 ${fileName}｜${extra.note}${nw ? `，${nw} 則警告` : ''}` : `已匯入 ${fileName}：${r.pcbs[0].parts.length} 個元件、${r.pcbs[0].holes.length} 個固定孔${nw ? `，${nw} 則警告` : ''}`, 'ok', extra?.note ? 8000 : undefined);
     if (!this.state.product.confirmed) setTimeout(() => openProductDialog(this, 'import'), 50);
     return true;
   }

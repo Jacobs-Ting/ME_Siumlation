@@ -5,6 +5,8 @@ import { App } from './app/App';
 import { setTextRasterizer } from './engines/TextEngine';
 import { canvasRasterizer } from './viewer/TextRaster';
 import { toast } from './ui/dom';
+import { isOdbArchiveName } from './adapters/OdbAdapter';
+import { readPlacementSource } from './ui/Toolbar';
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -29,6 +31,7 @@ async function boot() {
     document.body.classList.remove('dragging');
     const f = e.dataTransfer?.files?.[0];
     if (!f) return;
+    if (isOdbArchiveName(f.name)) { const r = await readPlacementSource(f); if (r) app.loadPlacement(r.text, f.name, r); return; }
     if (f.size > 50 * 1024 * 1024) { toast('檔案過大', 'error'); return; }
     const text = await f.text();
     const isProject = /\.me\.json$/i.test(f.name) || /"format"\s*:\s*"me-studio-project"/.test(text.slice(0, 400));

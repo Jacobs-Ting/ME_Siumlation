@@ -2,7 +2,7 @@
   "name": "me-studio",
   "private": true,
   "version": "0.1.0",
-  "description": "ME Studio \u2014 PCB Mechanical Enclosure Designer (browser-only)",
+  "description": "ME Studio — PCB Mechanical Enclosure Designer (browser-only)",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "manifold-3d": "3.5.5",
-    "three": "0.187.0"
+    "three": "0.187.0",
+    "fflate": "0.8.3"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

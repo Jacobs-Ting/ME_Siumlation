@@ -26,7 +26,6 @@ npm run preview    # 本機預覽 dist/
 
 ## 部署
 
-- **GitHub Pages（手動上傳，最簡單）**：`docs/index.html` 是單檔版（等同 `ME-Studio.html`）。Repo Settings → Pages → Source 選 *Deploy from a branch*，Branch 選 `main`、資料夾選 `/docs`。更新時執行 `npm run build:standalone`，再把 `ME-Studio.html` 複製成 `docs/index.html` 上傳即可。
 - **GitHub Pages**：`.github/workflows/deploy.yml` 已設定（push 到 `main` → 跑測試 → build → 部署）。Repo Settings → Pages → Source 選 *GitHub Actions*。
 - **Netlify**：`netlify.toml` 已設定（build `npm run build`、publish `dist`、`.wasm` MIME）。
 - `vite.config.ts` 使用 `base: './'`，子路徑部署也可用。
@@ -95,6 +94,13 @@ src/
 - **狀態燈／開關按鈕**（開孔分頁）：狀態燈、圓形按鈕、方形按鈕、翹板開關。開孔為真實 CSG；可在 3D 拖曳（Shift = 1 mm 吸附）、點選表面放置、或用屬性面板微調。DRC 規則 R17（背後本體與 PCB／元件／螺絲柱干涉）、R18（超出面板範圍、跨越分割線、與其他開孔重疊）。燈罩與按鍵帽為外購件示意模型，不匯出 STL。
 - **外殼文字**（開孔分頁 → 外殼文字）：可放在任何一面，支援中文／英文／多行、字型（黑體／明體／等寬）、粗體、字級、旋轉。加工方式：凹刻（CSG 相減）、凸字（CSG 聯集）會匯出到 STL；印刷／雷雕只顯示外觀與顏色。後面、左面、底面的文字會自動鏡射，讓從外面看是正字。字形是用電腦已安裝的字型繪製後描出輪廓。DRC 規則 R19：刻穿壁厚（FAIL）、剩餘壁厚太薄、字級 < 3 mm、超出面板範圍、跨越分割線、與開孔／按鈕／其他文字重疊（WARNING）。
 - **可折式天線（選配）**：選取 SMA／RP-SMA 接頭 →「＋ 加裝可折式天線」，或在開孔分頁的「天線（選配）」加入。內建 2.4 GHz、2.4/5 GHz、LTE／5G sub-6、868/915 MHz、短型等典型規格，所有尺寸（本體長度、根部／尖端直徑、螺帽、關節位置、旋入長度）都可調；可設定折疊角度 0–90° 與折疊方向（向上／側向／向下）。外購件示意，不匯出 STL、不計入外形尺寸。DRC 規則 R20：目前角度的干涉（FAIL）或間隙不足（WARNING）、0–90° 折疊範圍內會碰到的角度（WARNING）、SMA／RP-SMA 極性不符（WARNING）；檢查對象為外殼、桌面、其他接頭與面板螺帽、狀態燈／按鈕、其他天線。
+- **產品類型偵測與機構樣板**：匯入 Placement JSON 後，程式依專案名稱、元件名稱／類型（相機、天線彈片、Pogo pin、顯示器、SIM、喇叭、心率感測器、藍牙…）、板子尺寸與外型自動判斷產品類型，並跳出視窗顯示信心度與判斷依據，讓你勾選要產生的機構（也可從「外殼」分頁重新開啟）。規則式判斷，不使用 AI 模型。
+  - **手機**：依螢幕尺寸與比例決定機身，加入電池倉、中框（鋁或塑膠）、前蓋玻璃與顯示模組、天線斷點（依彈片／Pogo 饋點自動定位，可手動增刪）、後蓋相機凸台與鏡頭孔（相機下沉到凸台內）、前鏡頭挖孔、側鍵、SIM 卡托與退卡孔、底部 USB-C／喇叭／麥克風孔、Pogo 外露接點。DRC R21：彈片是否碰得到中框、饋點與斷點距離、斷點寬度、斷點與開孔距離、電池干涉、相機凸台高度。
+  - **智慧手錶**：圓形或方形錶殼、顯示窗與錶鏡、錶耳（18–24 mm 錶帶、彈簧棒孔）、背蓋感測器窗（對準心率感測器）、錶冠。
+  - **TWS**：耳機本體為圓潤膠囊概念外型＋耳塞導管（不保證配戴舒適度）；充電盒為膠囊形掀蓋外殼。
+  - **USB 小板（多片 PCB）**：PCB 分頁或產品樣板按「＋ 加入小板（Placement JSON）…」匯入第二份 JSON。手機樣板會把小板自動放在機身底端（電池下方），轉向讓 USB 朝向底框，並畫出主板－小板 FPC（從小板的 BTB／FPC 連接器跨過電池到主板最近的 BTB／FPC 連接器，DRC 顯示長度）；小板上的天線彈片、USB 開孔、螺絲柱都會一併處理。也可改為手動擺放（位置、90° 旋轉）。範例：`examples/placement-v3-phone-usb-board-sample.json`。
+  - **STRATUM JSON 可選欄位**：`productType`（或 `project.productType`，例如 `"phone"`、`"smartwatch"`、`"tws"`、`"tws-case"`）會直接採用；`board.outline`（`{ "shape": "circle" }`、`{ "shape": "roundrect", "radius": 3 }`、`{ "shape": "polygon", "points": [[x,y],…] }`）或 `board.shape: "circle"` 會用於 PCB 外型與手錶判斷。
+  - 範例：`examples/placement-v3-phone-sample.json`、`-watch-`、`-tws-`（合成資料，由 `scripts/make-product-samples.mjs` 產生）。
 
 ## 尚未實作／限制（UI 中皆有標示）
 

@@ -34,7 +34,7 @@ function phonePanel(app: App, ph: PhoneParams, U: (fn: (p: PhoneParams) => void)
   const faces: [SideFace4, string][] = (['front', 'rear', 'left', 'right'] as SideFace4[]).map((x) => [x, FACE_ZH[x]]);
   return h('div', {},
     h('div', { class: 'mating-title' }, `電路板（主板${app.state.pcbAssemblies.filter((a) => a.role === 'sub').length ? ` ＋ 小板 ${app.state.pcbAssemblies.filter((a) => a.role === 'sub').length}` : ''}）`),
-    h('div', { class: 'btn-row' }, button('＋ 加入 USB 小板（Placement JSON）…', () => importSubBoardFile(app), { kind: 'ghost' })),
+    h('div', { class: 'btn-row' }, button('＋ 加入 USB 小板（Placement JSON／ODB++）…', () => importSubBoardFile(app), { kind: 'ghost' })),
     L?.product?.subFpc ? kv([['主板－小板 FPC', `約 ${L.product.subFpc.length.toFixed(1)} mm（${L.product.subFpc.connector} → ${L.product.subFpc.mainConnector ?? '主板板邊'}）`]]) : null,
     h('div', { class: 'mating-title' }, '螢幕與前蓋'),
     checkField('機身貼合 PCB＋電池（螢幕尺寸自動）', ph.displayAuto, (v) => U((p) => { p.displayAuto = v; })),
