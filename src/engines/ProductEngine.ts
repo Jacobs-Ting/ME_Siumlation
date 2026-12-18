@@ -159,7 +159,22 @@ export function batteryFpc(a: AssemblyModel, b: Box3, ax: 'x' | 'y') {
 }
 
 type V3t = [number, number, number];
-export interface FpcRoute { pts: V3t[]; width: number; length: number; connector: string; connectorId: string; mainConnector: string | null; under: boolean; shortAxis: 'x' | 'y' }
+export interface FpcRoute {
+  pts: V3t[]; width: number; length: number; connector: string; connectorId: string; mainConnector: string | null; under: boolean; shortAxis: 'x' | 'y';
+  /** sub-board FPC: tail width at the sub end / main end (sized to each connector) */
+  tailW?: [number, number];
+  /** long-axis position of the step (jog) between the two tails, and the short-axis centres of the tails */
+  jog?: { l: number; s1: number; s2: number; subSide: 1 | -1 };
+}
+
+/** FPC tail width for a connector: pins × pitch + 1 mm when the spec says so (e.g. "0.5 mm 30P"), else ~85 % of its span. */
+export function fpcTailWidth(c: PartInstance, span: number): number {
+  const t = `${c.def.name} ${c.def.spec ?? ''} ${c.def.icPackage}`;
+  const n = Number(/(\d{1,3})\s*[Pp](?![a-zA-Z])/.exec(t)?.[1] ?? c.def.icPinCount ?? NaN);
+  const pitch = Number(/(0\.\d{1,3})\s*mm/.exec(t)?.[1] ?? NaN);
+  const w = Number.isFinite(n) && Number.isFinite(pitch) && n > 1 ? n * pitch + 1 : span * 0.85;
+  return Math.max(2.5, Math.min(w, span, 40));
+}
 
 const LINK_RX = /FPC|FFC|BTB|B2B|BOARD[\s-]?TO[\s-]?BOARD|主板|副板|小板|USB\s*版|USB\s*板/i;
 const NOT_LINK_RX = /DISPLAY|LCD|OLED|螢幕|顯示|BATT|電池|CAM|相機|鏡頭/i;
@@ -217,13 +232,18 @@ export function subBoardFpc(a: AssemblyModel, ax: 'x' | 'y', battery: Box3 | nul
   const e1 = end(subC, sb, dir).pts;
   const e2 = end(mainC, mainBoard, -dir).pts.reverse();
   const a1 = e1[e1.length - 1], b1 = e2[0];
-  // middle: run along the long axis at the short position of the sub end, then jog sideways at the main end
-  const mid: V3t[] = [P(L(b1), S(a1), zr)];
+  // each tail runs straight onto its own connector; if they are offset sideways, the FPC steps over
+  // half-way (under / over the battery), never right next to a connector
+  const midL = (L(a1) + L(b1)) / 2;
+  const mid: V3t[] = Math.abs(S(a1) - S(b1)) > 0.05 ? [P(midL, S(a1), zr), P(midL, S(b1), zr)] : [];
   const pts: V3t[] = [...e1, ...mid, ...e2].filter((p, i, arr) => i === 0 || Math.hypot(p[0] - arr[i - 1][0], p[1] - arr[i - 1][1], p[2] - arr[i - 1][2]) > 1e-6);
   let length = 0;
   for (let i = 1; i < pts.length; i++) length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]);
-  const width = subC ? Math.max(4, Math.min(14, Math.max(subC.bodyL, subC.bodyW) + 1)) : 8;
-  return { pts, width, length, connector: subC?.def.name ?? `${sb.cfg.name} 板邊`, connectorId: subC?.placementId ?? sb.cfg.id, mainConnector: mainC?.def.name ?? null, under, shortAxis: ax === 'x' ? 'y' : 'x' };
+  const span = (c: PartInstance) => (ax === 'x' ? c.aabb.maxY - c.aabb.minY : c.aabb.maxX - c.aabb.minX);
+  const w1 = subC ? fpcTailWidth(subC, span(subC)) : mainC ? fpcTailWidth(mainC, span(mainC)) : 8;
+  const w2 = mainC ? fpcTailWidth(mainC, span(mainC)) : w1;
+  return { pts, width: Math.min(w1, w2), length, connector: subC?.def.name ?? `${sb.cfg.name} 板邊`, connectorId: subC?.placementId ?? sb.cfg.id, mainConnector: mainC?.def.name ?? null, under, shortAxis: ax === 'x' ? 'y' : 'x',
+    tailW: [w1, w2], jog: { l: midL, s1: S(a1), s2: S(b1), subSide: L(a1) < midL ? -1 : 1 } };
 }
 
 /** Battery footprint (kept for the panels). */

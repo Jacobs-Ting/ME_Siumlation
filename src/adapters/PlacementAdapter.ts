@@ -6,6 +6,7 @@ import { placeInWorld, rotatedAabb } from './CoordinateAdapter';
 import { classifyPackage, isMountingHole } from '../libraries/PackageLibrary';
 import { classifyConnector } from '../libraries/ConnectorLibrary';
 import { normalizeScrewSize } from '../libraries/ScrewLibrary';
+import { isSmallPassive } from '../core/PartOverrides';
 
 export function parseSide(v: unknown): Side | null {
   const s = str(v).trim().toLowerCase();
@@ -218,7 +219,7 @@ export function normalizePlacement(raw: unknown, conv: CoordinateConvention): No
     }
     let h = def.icThickness;
     if (h === null) { h = 1; pw2.push('缺少 icThickness，暫定為 1 mm'); }
-    else if (def.heightEstimated) pw2.push(`高度 ${h.toFixed(2)} mm 為依封裝推估（來源未提供），未驗證`);
+    else if (def.heightEstimated && !isSmallPassive(def.type, def.icWidth ?? 9, def.icHeight ?? 9)) pw2.push(`高度 ${h.toFixed(2)} mm 為依封裝推估（來源未提供），未驗證`);
     const boxW = src.width ?? L, boxH = src.height ?? W;
     const f = placeInWorld(src.x, src.y, rotation, boxW, boxH, side, board.width, board.height, conv);
     const pkg = classifyPackage(def);

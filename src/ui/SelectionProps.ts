@@ -12,6 +12,39 @@ import { SIDE_ZH } from './i18n';
 import { hasThreadedBarrel } from '../engines/ConnectorEngine';
 import { antennaOnConnector } from './AntennaProps';
 import { connectorMatingSection } from './ConnectorProps';
+import type { PartInstance, PartOverride } from '../models/types';
+import { hasEffect } from '../core/PartOverrides';
+
+/** 使用者修正：per-part corrections of imported data (stored in the project, never in the source). */
+function partCorrection(app: App, part: PartInstance, locked: boolean): HTMLElement {
+  const id = part.placementId;
+  const ov: PartOverride = app.state.overrides.parts[id] ?? {};
+  const O = part.orig ?? { height: part.height, bodyL: part.bodyL, bodyW: part.bodyW, cx: part.cx, cy: part.cy, rotation: part.src.rotation };
+  const set = (fn: (o: PartOverride) => void) => app.commit((st) => {
+    const cur: PartOverride = { ...(st.overrides.parts[id] ?? {}) };
+    fn(cur);
+    cur.at = new Date().toISOString();
+    if (hasEffect(cur) || cur.note) st.overrides.parts[id] = cur; else delete st.overrides.parts[id];
+  }, { rebuild: 'parts' });
+  const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+  const fld = (key: 'height' | 'bodyL' | 'bodyW' | 'rotation', label: string, orig: number, unit: string, min?: number) =>
+    numField(label, ov[key] ?? orig, (v) => set((o) => { if (near(v, orig)) delete o[key]; else o[key] = v; }),
+      { unit, min, disabled: locked, hint: ov[key] !== undefined ? `已修正・來源值 ${+orig.toFixed(3)}` : (key === 'height' && part.def.heightEstimated ? '推估值（來源未提供）' : '來源值') });
+  const off = (key: 'dx' | 'dy', label: string) =>
+    numField(label, ov[key] ?? 0, (v) => set((o) => { if (near(v, 0)) delete o[key]; else o[key] = v; }), { unit: 'mm', disabled: locked, hint: ov[key] ? '已修正' : '世界座標（X 向右、Y 向上）' });
+  return h('div', { class: `part-correction${hasEffect(ov) ? ' edited' : ''}` },
+    h('div', { class: 'sub-head' }, '使用者修正', hasEffect(ov) ? badge('已修正', 'warn') : null),
+    locked ? h('p', { class: 'note' }, '先按右上角 \u{1F512} 解鎖，才能修正這個元件。') : null,
+    fld('height', '高度', O.height, 'mm', 0),
+    fld('bodyL', '本體長', O.bodyL, 'mm', 0.01),
+    fld('bodyW', '本體寬', O.bodyW, 'mm', 0.01),
+    off('dx', 'X 偏移'),
+    off('dy', 'Y 偏移'),
+    fld('rotation', '旋轉角（順時針，同來源）', O.rotation, '°'),
+    checkField('排除於外殼計算與 DRC（例如測試點、不上件的零件）', !!ov.excluded, (v) => { set((o) => { if (v) o.excluded = true; else delete o.excluded; }); if (v) app.select(null); }, { disabled: locked }),
+    textField('備註（修正原因）', ov.note ?? '', (v) => set((o) => { if (v.trim()) o.note = v.trim().slice(0, 300); else delete o.note; }), { disabled: locked }),
+    hasEffect(ov) || ov.note ? h('div', { class: 'btn-row' }, button('全部還原為來源值', () => set((o) => { for (const k of Object.keys(o)) delete (o as Record<string, unknown>)[k]; }), { kind: 'ghost', disabled: locked })) : null);
+}
 
 export const SCREW_OPTS = SCREW_SIZES.map((s) => [s, s] as [ScrewSize, string]);
 export const FIX_OPTS = (Object.keys(FIXING_LABELS) as FixingMethod[]).map((f) => [f, FIXING_LABELS[f]] as [FixingMethod, string]);
@@ -40,7 +73,7 @@ export function renderSelection(app: App): HTMLElement | null {
     const d = part.def;
     const hs = s.heatsinks.find((x) => x.placementId === id);
     return h('div', { class: 'selection' }, head(s.overrides.aliases[id] ?? d.name, '電子元件（匯入）'),
-      h('p', { class: 'note' }, badge('來源已鎖定', 'lock'), ' 位置與尺寸來自 Placement JSON，本程式不會修改或自動移動。'),
+      h('p', { class: 'note' }, badge('來源已鎖定', 'lock'), ' 位置與尺寸來自來源檔（Placement JSON／ODB++），本程式不會自動移動。數值有誤時可在下方「使用者修正」修改，修正只存在專案檔，來源檔不變。'),
       kv([
         ['Placement ID', h('code', {}, part.placementId)], ['元件 ID', h('code', {}, part.componentId)],
         ['類型／分類', `${d.type || '-'} / ${d.category || '-'}`], ['製造商／料號', `${d.vendor || '-'} / ${d.partNumber || '-'}`],
@@ -57,6 +90,7 @@ export function renderSelection(app: App): HTMLElement | null {
       hasThreadedBarrel(part) ? connectorMatingSection(app, part) : null,
       hasThreadedBarrel(part) ? antennaOnConnector(app, part) : null,
       part.warnings.length ? h('ul', { class: 'warn-list' }, ...part.warnings.map((w) => h('li', {}, w))) : null,
+      partCorrection(app, part, locked),
       h('div', { class: 'btn-row' },
         hs ? button(hs.enabled ? '編輯散熱器' : '啟用散熱器', () => { if (!hs.enabled) upd(app, (x) => x.heatsinks, hs.id, (o) => { o.enabled = true; }); app.select(hs.id); })
           : button('新增散熱器', () => { const n = defaultHeatsink(part); n.enabled = true; app.commit((st) => { st.heatsinks.push(n); }); app.select(n.id); }),

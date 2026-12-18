@@ -9,6 +9,7 @@
  * placement (x, y) = top-left of the rotated footprint's axis-aligned box, rotation clockwise.
  */
 import { gunzipSync, unzipSync } from 'fflate';
+import { isSmallPassive } from '../core/PartOverrides';
 
 export interface OdbResult {
   ok: boolean;
@@ -346,7 +347,7 @@ export function parseOdbArchive(bytes: Uint8Array, fileName: string): OdbResult 
 
     // components
     const components: Record<string, unknown>[] = [], placements: Record<string, unknown>[] = [];
-    let nTop = 0, nBot = 0, hOdb = 0, hEst = 0, nHoles = 0, badFit = 0;
+    let nTop = 0, nBot = 0, hOdb = 0, hEst = 0, hEstSmall = 0, nHoles = 0, badFit = 0;
     const usedIds = new Set<string>();
     const sides: { layer: MatrixLayer; side: 'top' | 'bottom' }[] = [];
     const ordered = [...compLayers].sort((a, b) => a.row - b.row);
@@ -387,13 +388,14 @@ export function parseOdbArchive(bytes: Uint8Array, fileName: string): OdbResult 
         const hgt = est ? estimateHeight(c.ref, p.name, c.part, L, Wd) : c.hOdb!;
         if (est) hEst++; else hOdb++;
         const tc = typeOf(c.ref, `${c.part} ${p.name} ${c.value}`);
+        if (est && isSmallPassive(tc.type, L, Wd)) hEstSmall++;
         components.push({ ...base, ...tc, icThickness: +hgt.toFixed(4), heightSource: est ? 'estimated' : 'odb' });
         placements.push({ id: `p-${id}`, componentId: id, x: +(sx - bw / 2).toFixed(4), y: +(sy - bh / 2).toFixed(4), width: +L.toFixed(4), height: +Wd.toFixed(4), rotation: +rot.toFixed(3), side });
         if (side === 'top') nTop++; else nBot++;
       }
     }
     if (badFit) warnings.push(`${badFit} 個元件的 pin 位置與封裝對不上（> 0.15 mm），位置可能有偏差`);
-    if (hEst) warnings.push(`${hEst} 個元件 ODB++ 沒有高度（.comp_height），已依封裝推估並標示「未驗證」`);
+    if (hEst) warnings.push(`${hEst} 個元件 ODB++ 沒有高度（.comp_height），已依封裝推估：其中 ${hEstSmall} 顆是小型 R／L／C／D（0603、0402 等，不影響機構，不逐顆提示）；其餘 ${hEst - hEstSmall} 顆標示「未驗證」，可在元件屬性修正`);
 
     // height-restriction areas → zones
     const zones: Record<string, unknown>[] = [];

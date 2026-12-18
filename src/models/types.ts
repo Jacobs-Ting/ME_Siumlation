@@ -63,6 +63,10 @@ export interface Rect2 { minX: number; maxX: number; minY: number; maxY: number 
 
 /** Normalized electronic part instance (one per placement). */
 export interface PartInstance {
+  /** values before the user's correction, when corrected */
+  orig?: { height: number; bodyL: number; bodyW: number; cx: number; cy: number; rotation: number };
+  /** corrected fields */
+  edited?: string[];
   /** board-cutout copy generated for a through-board module: placementId of that module */
   throughOf?: string;
   placementId: string;
@@ -130,6 +134,8 @@ export interface NormalizedBoard {
 }
 
 export interface NormalizedPcb {
+  /** parts the user excluded from the mechanical model (kept for the corrections list) */
+  excludedParts?: PartInstance[];
   board: NormalizedBoard;
   parts: PartInstance[];
   holes: MountingHole[];
@@ -529,8 +535,16 @@ export interface ViewSettings {
 export type DisplayMode =
   | 'solid' | 'wireframe' | 'transparent' | 'pcb-only' | 'enclosure-only' | 'thermal' | 'collision';
 
+/** User correction of one imported part (source stays untouched). Rotation is in the source convention (clockwise). */
+export interface PartOverride {
+  height?: number; bodyL?: number; bodyW?: number; dx?: number; dy?: number; rotation?: number;
+  excluded?: boolean; note?: string; at?: string;
+}
+
 export interface Overrides {
   aliases: Record<string, string>;
+  /** per-placement corrections (keyed by placement id, sub-board ids prefixed) */
+  parts: Record<string, PartOverride>;
   hidden: string[];
   unlocked: string[]; // electronic parts explicitly unlocked (still never moved automatically)
 }

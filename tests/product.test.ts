@@ -316,6 +316,13 @@ describe('main ↔ USB sub-board FPC routing', () => {
       const moved = [0, 1, 2].filter((k) => Math.abs(F.pts[i][k] - F.pts[i - 1][k]) > 1e-6);
       expect(moved.length).toBe(1);
     }
+    // each tail lines up with its own connector; any sideways step is half-way, away from both connectors
+    const S = (x: number, y: number) => (F.shortAxis === 'x' ? x : y), Lg = (x: number, y: number) => (F.shortAxis === 'x' ? y : x);
+    expect(F.jog!.s1).toBeCloseTo(S(subC.cx, subC.cy), 5);
+    expect(F.jog!.s2).toBeCloseTo(S(mainC.cx, mainC.cy), 5);
+    const [la, lb] = [Lg(subC.cx, subC.cy), Lg(mainC.cx, mainC.cy)].sort((u, v) => u - v);
+    expect(F.jog!.l).toBeGreaterThan(la + 3); expect(F.jog!.l).toBeLessThan(lb - 3);
+    expect(F.tailW![0]).toBeGreaterThan(2); expect(F.tailW![1]).toBeGreaterThan(2);
     return { F, layout };
   };
   it('both connectors on the back: runs under the battery, battery lifted', () => {
@@ -338,6 +345,16 @@ describe('connector names', () => {
     expect(classifyConnector('FPC Connector USB版連接器 Custom ZIF 0.5 mm', true)).toBe('B2B');
     expect(classifyConnector('USB Receptacle USB 接口 Custom USB Type-C 母座 c', true)).toBe('USB-C');
     expect(classifyConnector('USB Connector', true)).toBe('USB-A');
+  });
+});
+
+describe('FPC tail width', () => {
+  it('pins × pitch + 1 mm, never wider than the connector', async () => {
+    const { fpcTailWidth } = await import('../src/engines/ProductEngine');
+    const c = (spec: string) => ({ def: { name: 'USB版連接器', spec, icPackage: '', icPinCount: null } }) as unknown as Parameters<typeof fpcTailWidth>[0];
+    expect(fpcTailWidth(c('ZIF 翻蓋式 0.5 mm 30P'), 19.1)).toBeCloseTo(16, 6);
+    expect(fpcTailWidth(c('ZIF 0.5 mm 60P'), 19.1)).toBeCloseTo(19.1, 6);
+    expect(fpcTailWidth(c(''), 10)).toBeCloseTo(8.5, 6);
   });
 });
 

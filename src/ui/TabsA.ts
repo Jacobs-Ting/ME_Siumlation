@@ -1,6 +1,7 @@
 import type { App } from '../app/App';
 import { productSection } from './ProductPanel';
 import { importSubBoardFile } from './Toolbar';
+import { overrideSummary } from '../core/PartOverrides';
 import type { CoordinateConvention, EnclosureParams, Material } from '../models/types';
 import { badge, button, checkField, h, kv, numField, section, selectField } from './dom';
 import { fmt } from '../core/UnitManager';
@@ -9,6 +10,26 @@ import { weightTable } from '../engines/MaterialEngine';
 import { BACK_LABEL, GLASS } from '../engines/PhoneLook';
 import { MATERIAL_CATEGORIES, materialsForCategory } from '../libraries/MaterialLibrary';
 import type { MaterialCategory } from '../models/types';
+
+/** 元件修正總表：every user correction, including parts excluded from the model (restorable here). */
+function correctionsSection(app: App): HTMLElement | null {
+  const s = app.state;
+  const ids = Object.keys(s.overrides.parts);
+  if (!ids.length) return null;
+  const all = new Map(app.pcbs.flatMap((p) => [...p.parts, ...(p.excludedParts ?? [])]).map((p) => [p.placementId, p]));
+  const restore = (id: string) => app.commit((st) => { delete st.overrides.parts[id]; }, { rebuild: 'parts' });
+  return section(`元件修正（${ids.length}）`,
+    h('p', { class: 'note' }, '修正只存在專案檔，來源檔不變；重新匯入同一塊板（ODB++ 以位號對應）時會自動套回。'),
+    h('table', { class: 'grid-table' }, h('tr', {}, h('th', {}, '元件'), h('th', {}, '修正內容'), h('th', {}, '')),
+      ...ids.map((id) => {
+        const p = all.get(id), o = s.overrides.parts[id];
+        const name = s.overrides.aliases[id] ?? p?.def.name ?? id;
+        return h('tr', { class: `click ${app.selected === id ? 'sel' : ''}`, onclick: () => { if (p && !o.excluded) app.select(id, { focus: true }); } },
+          h('td', {}, name, p ? null : h('span', { class: 'muted' }, '（來源已無此元件）')),
+          h('td', {}, overrideSummary(o), o.note ? h('div', { class: 'muted' }, o.note) : null),
+          h('td', {}, button('還原', (e?: Event) => { e?.stopPropagation(); restore(id); }, { kind: 'ghost' })));
+      })));
+}
 
 export function pcbTab(app: App): HTMLElement {
   const s = app.state, src = s.sources[0], pcb = app.pcbs[0];
@@ -26,6 +47,7 @@ export function pcbTab(app: App): HTMLElement {
         ...s.pcbAssemblies.map((a) => { const p = app.pcbs[a.sourceIndex]; return h('tr', { class: `click ${app.selected === a.id ? 'sel' : ''}`, onclick: () => app.select(a.id, { focus: true }) }, h('td', {}, a.name), h('td', {}, a.role === 'sub' ? (a.autoPlace ? '小板（自動擺放）' : '小板') : '主板'), h('td', {}, p ? `${p.board.width}×${p.board.height}` : '—'), h('td', {}, s.sources[a.sourceIndex]?.fileName ?? '—')); })),
       h('div', { class: 'btn-row' }, button('＋ 加入小板（Placement JSON／ODB++）…', () => importSubBoardFile(app), { kind: 'primary', title: '例如手機的 USB 小板；原始 JSON 不會被修改' })),
       h('p', { class: 'note' }, s.product.type === 'phone' ? '手機樣板會把小板自動放在機身底端（電池下方），並轉向讓 USB 朝向底框，主板與小板之間以 FPC 連接。可在小板屬性改成手動擺放。' : '小板預設放在原點，請在小板屬性設定位置與旋轉。')),
+    correctionsSection(app),
     section('來源資料',
       kv([['檔案', src.fileName], ['專案', src.projectName], ['來源版本', src.sourceVersion ?? '未知'], ['匯入時間', new Date(src.importedAt || Date.now()).toLocaleString('zh-TW')], ['原始 JSON', badge('唯讀，原封不動內嵌', 'lock')]])),
     section('PCB 摘要',

@@ -73,15 +73,33 @@ export function buildProductVisuals(s: MEProjectState, A: AssemblyModel, L: Encl
       const pts = F.pts.map((p) => new THREE.Vector3(...p));
       const longV = P.longAxis === 'x' ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
       let prevDir: THREE.Vector3 | null = null;
+      const J = isSub ? P.subFpc?.jog : undefined, TW = isSub ? P.subFpc?.tailW : undefined;
+      const Lof = (v: THREE.Vector3) => (P.longAxis === 'x' ? v.x : v.y);
       for (let k = 1; k < pts.length; k++) {
         const a = pts[k - 1], b = pts[k], d = b.clone().sub(a), len = d.length();
         if (len < 1e-3) continue;
-        const seg = new THREE.Mesh(new THREE.BoxGeometry(F.width, len, 0.15), fm);
+        if (J && TW) {
+          const nd0 = d.clone().normalize();
+          const sideways = Math.abs(nd0.z) < 0.1 && Math.abs(nd0.dot(longV)) < 0.1 && Math.abs(Lof(a) - J.l) < 1e-3 && Math.abs(Lof(b) - J.l) < 1e-3;
+          if (sideways) {
+            // the step between the two tails: one flat piece covering both tail widths
+            const s0 = Math.min(J.s1 - TW[0] / 2, J.s2 - TW[1] / 2), s1 = Math.max(J.s1 + TW[0] / 2, J.s2 + TW[1] / 2);
+            const jb = Math.min(TW[0], TW[1], 4);
+            const g = P.longAxis === 'x' ? new THREE.BoxGeometry(jb, s1 - s0, 0.15) : new THREE.BoxGeometry(s1 - s0, jb, 0.15);
+            const m = new THREE.Mesh(g, fm);
+            m.position.set(P.longAxis === 'x' ? J.l : (s0 + s1) / 2, P.longAxis === 'x' ? (s0 + s1) / 2 : J.l, a.z);
+            out.pcb.push(m); entry.meshes.push(m);
+            continue;
+          }
+        }
+        const segMidL = Lof(a.clone().add(b).multiplyScalar(0.5));
+        const w = J && TW ? (Math.sign(segMidL - J.l) === J.subSide ? TW[0] : TW[1]) : F.width;
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(w, len, 0.15), fm);
         seg.position.copy(a.clone().add(b).multiplyScalar(0.5));
         // a sideways jog after a run along the phone: keep the ribbon inside the run's footprint
         // (behind the turn) so nothing sticks out past the connector
         const nd = d.clone().normalize();
-        if (prevDir && Math.abs(nd.z) < 0.1 && Math.abs(nd.dot(longV)) < 0.1 && Math.abs(prevDir.dot(longV)) > 0.9) seg.position.addScaledVector(prevDir, -F.width / 2);
+        if (!J && prevDir && Math.abs(nd.z) < 0.1 && Math.abs(nd.dot(longV)) < 0.1 && Math.abs(prevDir.dot(longV)) > 0.9) seg.position.addScaledVector(prevDir, -F.width / 2);
         prevDir = nd;
         // ribbon: long along the path, wide sideways, thin vertically
         const dir = d.normalize();

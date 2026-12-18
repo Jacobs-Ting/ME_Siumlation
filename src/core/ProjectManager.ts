@@ -4,6 +4,7 @@ import type {
 import { DEFAULT_CONVENTION, LEGACY_DEFAULT_CONVENTION } from '../adapters/CoordinateAdapter';
 import { deepClone, deepFreeze, isObj, safeParseJson } from '../adapters/SchemaValidator';
 import { normalizePlacement, sourceInfo } from '../adapters/PlacementAdapter';
+import { applyPartOverrides, sanitizePartOverrides } from './PartOverrides';
 import { DEFAULT_ENCLOSURE } from '../engines/EnclosureEngine';
 import { defaultProduct } from '../engines/ProductEngine';
 import { computeAssemblyAndLayout } from '../engines/BuildPipeline';
@@ -35,13 +36,13 @@ export function emptyState(name = '未命名'): MEProjectState {
     keepOutZones: { showComponentKeepOuts: true, tentativeZ: 3, custom: [] },
     viewSettings: { ...DEFAULT_VIEW },
     collisionRules: { ...DEFAULT_RULES },
-    overrides: { aliases: {}, hidden: [], unlocked: [] },
+    overrides: { aliases: {}, parts: {}, hidden: [], unlocked: [] },
     dismissedSuggestions: [],
   };
 }
 
 export function normalizeAll(state: MEProjectState): NormalizedPcb[] {
-  return state.sources.map((s, i) => prefixIds(normalizePlacement(s.raw, state.coordinateConvention), i));
+  return state.sources.map((s, i) => applyPartOverrides(prefixIds(normalizePlacement(s.raw, state.coordinateConvention), i), state.overrides.parts));
 }
 
 /** Sub-board sources get an id prefix so two JSON files can never collide (main board ids stay as they are). */
@@ -280,6 +281,9 @@ export function loadProjectText(text: string): LoadOutcome {
   st.viewSettings = sanitizeLike(st.viewSettings, v.viewSettings);
   st.collisionRules = sanitizeLike(st.collisionRules, v.collisionRules);
   st.overrides = sanitizeLike(st.overrides, v.overrides);
+  const vo = isObj(v.overrides) ? v.overrides : {};
+  st.overrides.aliases = isObj(vo.aliases) ? Object.fromEntries(Object.entries(vo.aliases).filter((e): e is [string, string] => typeof e[1] === 'string').slice(0, 20000).map(([k, a]) => [k.slice(0, 200), a.slice(0, 200)])) : {};
+  st.overrides.parts = sanitizePartOverrides(vo.parts);
   st.dismissedSuggestions = Array.isArray(v.dismissedSuggestions) ? v.dismissedSuggestions.filter((x): x is string => typeof x === 'string') : [];
   fixEnums(st, v);
   // migrate projects still on the old (unconfirmed) default convention to the STRATUM rule
