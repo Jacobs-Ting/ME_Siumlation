@@ -121,3 +121,32 @@ describe('user corrections of imported parts', () => {
     expect(loadProjectText(text).state!.overrides.parts[J2.placementId].height).toBe(1);
   });
 });
+
+describe('irregular board outlines', () => {
+  // L-shaped board, 40 × 60 with a 20 × 30 notch: area 1800 mm²
+  const L: [number, number][] = [[0, 0], [40, 0], [40, 30], [20, 30], [20, 60], [0, 60]];
+  const build = (pts: [number, number][]) => {
+    const raw = JSON.parse(readFileSync(new URL('../examples/placement-v3-phone-sample.json', import.meta.url), 'utf8'));
+    Object.assign(raw.board, { width: 40, height: 60, thickness: 1 });
+    delete raw.board.shape; delete raw.board.cornerRadius;
+    raw.board.outline = { shape: 'polygon', points: pts };
+    raw.placements = []; raw.components = [];
+    const r = importPlacementText(JSON.stringify(raw), 'x.json');
+    return { r, b: runBuild(M, r.state, r.pcbs) };
+  };
+  for (const [name, pts] of [['counter-clockwise', L], ['clockwise (as Allegro writes it)', [...L].reverse()]] as const) {
+    it(`a ${name} polygon outline gives a solid board`, () => {
+      const { r, b } = build(pts as [number, number][]);
+      expect(r.errors).toEqual([]);
+      const rep = Object.entries(b.reports).find(([k]) => k.startsWith('pcb-'))![1] as { volume: number };
+      expect(rep.volume).toBeCloseTo(1800, 0);
+      disposeBuild(b);
+    });
+  }
+  it('drops sub-micron duplicate points', () => {
+    const { r, b } = build([[0, 0], [40, 0], [40, 0.00001], [40, 30], [20, 30], [20, 60], [0, 60], [0, 0.00002]]);
+    const o = r.pcbs[0].board.outline;
+    expect(o && o.kind === 'polygon' && o.pts.length).toBe(6);
+    disposeBuild(b);
+  });
+});

@@ -88,7 +88,8 @@ export function parseOutline(b: Record<string, unknown>, W: number, H: number, s
   if (shape === 'polygon' && Array.isArray(o?.points)) {
     const pts = (o!.points as unknown[]).filter((p): p is [number, number] => Array.isArray(p) && p.length >= 2 && p.every((x) => typeof x === 'number' && Number.isFinite(x))).slice(0, 2000)
       .map(([x, y]) => [x * scale, H - y * scale] as [number, number]);
-    if (pts.length >= 3) return { kind: 'polygon', pts };
+    const clean = normalizePolygon(pts);
+    if (clean.length >= 3) return { kind: 'polygon', pts: clean };
     warnings.push('board.outline 多邊形點數不足，改用矩形');
     return null;
   }
@@ -111,6 +112,20 @@ function gapField(c: Record<string, unknown>): number | null {
 export function isThroughBoardModule(d: ComponentDef) {
   if (/^\s*(board\s*)?cut-?out\s*$/i.test(d.type)) return false;
   return /穿板|through[\s-]?board|自動[撈挖]空/i.test(`${d.name} ${d.type} ${d.spec ?? ''}`);
+}
+
+/**
+ * Board outline polygons must be counter-clockwise for the geometry kernel (a clockwise loop is read as a hole and
+ * the board vanishes). Allegro / ODB++ often write the profile clockwise, so normalise the winding here, and drop
+ * consecutive duplicate points (ODB++ arcs can leave sub-micron segments).
+ */
+export function normalizePolygon(pts: [number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const p of pts) { const q = out[out.length - 1]; if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-4) out.push(p); }
+  while (out.length > 3 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) <= 1e-4) out.pop();
+  let a = 0;
+  for (let i = 0; i < out.length; i++) { const p = out[i], q = out[(i + 1) % out.length]; a += p[0] * q[1] - q[0] * p[1]; }
+  return a < 0 ? out.reverse() : out;
 }
 
 export function isBoardCutout(d: ComponentDef) {

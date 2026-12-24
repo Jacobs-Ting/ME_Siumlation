@@ -52,7 +52,8 @@ export function boardCS(M: ManifoldAPI, b: AM['boards'][number]) {
   const { minX, maxX, minY, maxY } = b.rect;
   if (ol?.kind === 'circle') return M.CrossSection.circle(ol.r, 128).translate([minX + ol.cx, minY + ol.cy]);
   if (ol?.kind === 'roundrect') return rectCS(M, minX, maxX, minY, maxY, ol.r);
-  if (ol?.kind === 'polygon') return new M.CrossSection([ol.pts.map(([x, y]) => [x + minX, y + minY] as [number, number])], 'Positive');
+  // NonZero: a polygon is filled whichever way it winds (older projects may hold a clockwise outline)
+  if (ol?.kind === 'polygon') return new M.CrossSection([ol.pts.map(([x, y]) => [x + minX, y + minY] as [number, number])], 'NonZero');
   return rectCS(M, minX, maxX, minY, maxY, 0);
 }
 
